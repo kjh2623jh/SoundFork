@@ -263,6 +263,31 @@ int wmain() {
     require_ui(SendMessageW(state.startup_checkbox, BM_GETCHECK, 0, 0) == expected_startup, "startup preference not synchronized");
     check_pages(state);
     {
+      const Endpoint cable{L"CABLE Input", L"cable", EndpointKind::vb_cable};
+      const Endpoint mixer{L"VoiceMeeter Input", L"vaio", EndpointKind::voicemeeter};
+      const HWND combo = state.endpoint_combo;
+      if (!combo) throw std::runtime_error("endpoint list missing");
+      refresh_endpoint_combo(&state, {mixer, cable}, L"cable");
+      require_ui(SendMessageW(combo, CB_GETCURSEL, 0, 0) == 1, "saved endpoint not selected");
+      constexpr LPARAM row_marker = 1234;
+      require_ui(SendMessageW(combo, CB_SETITEMDATA, 0, row_marker) != CB_ERR, "could not mark endpoint row");
+
+      refresh_endpoint_combo(&state, {mixer, cable}, L"cable");
+      require_ui(SendMessageW(combo, CB_GETITEMDATA, 0, 0) == row_marker &&
+          SendMessageW(combo, CB_GETCURSEL, 0, 0) == 1, "unchanged probe rebuilt the list or changed selection");
+      refresh_endpoint_combo(&state, {mixer, cable}, L"vaio");
+      require_ui(SendMessageW(combo, CB_GETITEMDATA, 0, 0) == row_marker &&
+          SendMessageW(combo, CB_GETCURSEL, 0, 0) == 0, "selection change rebuilt the list");
+
+      refresh_endpoint_combo(&state, {mixer}, L"cable");
+      require_ui(SendMessageW(combo, CB_GETCOUNT, 0, 0) == 1 &&
+          SendMessageW(combo, CB_GETCURSEL, 0, 0) == CB_ERR, "missing saved endpoint fell back to another device");
+      refresh_endpoint_combo(&state, {cable, mixer}, L"cable");
+      require_ui(SendMessageW(combo, CB_GETCOUNT, 0, 0) == 2 &&
+          SendMessageW(combo, CB_GETCURSEL, 0, 0) == 0, "returning endpoint not selected by ID");
+      populate_endpoint_combo(&state);
+    }
+    {
       const auto endpoints = std::move(state.endpoints);
       const auto visible = [&state] {
         return (GetWindowLongPtrW(state.vb_cable_button, GWL_STYLE) & WS_VISIBLE) != 0;

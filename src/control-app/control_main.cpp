@@ -133,6 +133,7 @@ struct Endpoint {
   std::wstring id;
   EndpointKind kind = EndpointKind::other;
   bool is_default = false;
+  bool operator==(const Endpoint&) const = default;
 };
 
 struct RegistrationStatus {
@@ -1077,41 +1078,42 @@ bool has_vb_cable(const AppState& state) {
 
 void layout_controls(AppState* state, int width);
 
-void populate_endpoint_combo(AppState* state) {
-  const UiStrings& strings = ui_strings(state->language);
-  const std::wstring saved = read_saved_endpoint();
+void refresh_endpoint_combo(AppState* state, std::vector<Endpoint> endpoints,
+                            std::wstring_view saved, bool relabel = false) {
   const bool had_vb_cable = has_vb_cable(*state);
-  state->endpoints = enumerate_endpoints();
-  SendMessageW(state->endpoint_combo, CB_RESETCONTENT, 0, 0);
+  if (endpoints != state->endpoints || relabel) {
+    state->endpoints = std::move(endpoints);
+    const auto& strings = ui_strings(state->language);
+    SendMessageW(state->endpoint_combo, CB_RESETCONTENT, 0, 0);
+    for (const auto& endpoint : state->endpoints) {
+      std::wstring label = endpoint.name;
+      if (endpoint.kind == EndpointKind::vb_cable) {
+        label += std::wstring(L"  [") + strings.recommended + L"]";
+      } else if (endpoint.kind == EndpointKind::voicemeeter) {
+        label += std::wstring(L"  [") + strings.supported + L"]";
+      }
+      SendMessageW(state->endpoint_combo, CB_ADDSTRING, 0,
+          reinterpret_cast<LPARAM>(label.c_str()));
+    }
+  }
   int selected_index = -1;
   int vb_cable_index = -1;
   int voicemeeter_desktop_index = -1;
   int voicemeeter_index = -1;
   for (std::size_t index = 0; index < state->endpoints.size(); ++index) {
-    std::wstring label = state->endpoints[index].name;
-    if (state->endpoints[index].kind == EndpointKind::vb_cable) {
-      label += std::wstring(L"  [") + strings.recommended + L"]";
-    } else if (state->endpoints[index].kind == EndpointKind::voicemeeter) {
-      label += std::wstring(L"  [") + strings.supported + L"]";
-    }
-    SendMessageW(
-        state->endpoint_combo,
-        CB_ADDSTRING,
-        0,
-        reinterpret_cast<LPARAM>(label.c_str()));
-    if (equals_ignore_case(state->endpoints[index].id, saved) &&
-        is_broadcast_endpoint(state->endpoints[index])) {
+    const auto& endpoint = state->endpoints[index];
+    if (equals_ignore_case(endpoint.id, saved) && is_broadcast_endpoint(endpoint)) {
       selected_index = static_cast<int>(index);
     }
-    const std::wstring lower = lowercase(state->endpoints[index].name);
-    if (state->endpoints[index].kind == EndpointKind::vb_cable) {
+    if (endpoint.kind == EndpointKind::vb_cable) {
       if (vb_cable_index < 0) {
         vb_cable_index = static_cast<int>(index);
       }
-    } else if (state->endpoints[index].kind == EndpointKind::voicemeeter) {
+    } else if (endpoint.kind == EndpointKind::voicemeeter) {
       if (voicemeeter_index < 0) {
         voicemeeter_index = static_cast<int>(index);
       }
+      const auto lower = lowercase(endpoint.name);
       if (lower.find(L"voicemeeterdesktop") != std::wstring::npos ||
           lower.find(L"voicemeeter input") != std::wstring::npos) {
         voicemeeter_desktop_index = static_cast<int>(index);
@@ -1125,15 +1127,16 @@ void populate_endpoint_combo(AppState* state) {
                                 ? voicemeeter_desktop_index
                                 : voicemeeter_index);
   }
-  if (selected_index >= 0) {
+  if (SendMessageW(state->endpoint_combo, CB_GETCURSEL, 0, 0) != selected_index) {
     SendMessageW(state->endpoint_combo, CB_SETCURSEL, selected_index, 0);
   }
-  if (state->vb_cable_button != nullptr) {
-    SetWindowTextW(state->vb_cable_button, strings.get_vb_cable);
-    if (state->panel.page == 1 && had_vb_cable != (vb_cable_index >= 0)) {
-      layout_controls(state, 0);
-    }
+  if (state->panel.page == 1 && had_vb_cable != (vb_cable_index >= 0)) {
+    layout_controls(state, 0);
   }
+}
+
+void populate_endpoint_combo(AppState* state, bool relabel = false) {
+  refresh_endpoint_combo(state, enumerate_endpoints(), read_saved_endpoint(), relabel);
 }
 
 void notify_startup_error(AppState* state) {
@@ -1859,6 +1862,7 @@ void translate_panel(AppState* state) {
   SetWindowTextW(p.update_button, ko ? L"업데이트 확인…" : L"Check for updates…");
   SetWindowTextW(p.bug_button, ko ? L"버그 제보…" : L"Report a bug…");
   SetWindowTextW(p.project_button, ko ? L"프로젝트…" : L"Project…");
+  SetWindowTextW(state->vb_cable_button, ui_strings(state->language).get_vb_cable);
   if (state->update_notice) soundfork::control::translate_update_notice(state->update_notice, ko);
   populate_channels(state);
   update_obs_controls(state);
@@ -2145,6 +2149,7 @@ void rebuild_menu(AppState* state) {
 }
 
 void apply_language(AppState* state, UiLanguage language, bool persist) {
+  const bool language_changed = state->language != language;
   std::wstring selected_endpoint_id;
   const LRESULT selected =
       SendMessageW(state->endpoint_combo, CB_GETCURSEL, 0, 0);
@@ -2180,7 +2185,7 @@ void apply_language(AppState* state, UiLanguage language, bool persist) {
   translate_panel(state);
   rebuild_menu(state);
   populate_backend_combo(state, true);
-  populate_endpoint_combo(state);
+  populate_endpoint_combo(state, language_changed);
   populate_relay_mode_combo(state);
   if (!selected_endpoint_id.empty()) {
     const auto endpoint = std::find_if(
