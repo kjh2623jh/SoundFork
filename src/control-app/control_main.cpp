@@ -43,6 +43,7 @@
 #include "soundfork_version.hpp"
 #include "diagnostics/async_log.hpp"
 #include "platform/unique_registry_key.hpp"
+#include "platform/unique_handle.hpp"
 
 namespace {
 
@@ -216,11 +217,11 @@ struct AppState {
   bool tray_icon_added = false;
   bool tray_notification_shown = false;
   bool force_exit = false;
-  std::wstring startup_error;
-  HANDLE startup_process = nullptr;
+  std::wstring relay_error;
+  soundfork::platform::UniqueHandle relay_process;
+  bool relay_started_at_login = false;
   ULONGLONG next_endpoint_probe = 0;
   int logged_status = -1;
-  ~AppState() { if (startup_process != nullptr) CloseHandle(startup_process); }
 };
 
 struct StartupStrings {
@@ -626,20 +627,10 @@ bool relay_is_running() {
   return true;
 }
 
-bool capture_consumer_is_active() {
-  soundfork::capture::SharedRingObserver observer;
-  soundfork::capture::StreamStatus status;
-  if (!observer.open() || !observer.snapshot(&status) || !status.consumer_active) {
-    return false;
-  }
-  // The capture hub owns the input ring when OBS is already capturing. Relay
-  // joins a separate hub output and is allowed to start in that case.
-  HANDLE ready = OpenEventW(SYNCHRONIZE, FALSE,
-      L"Local\\SoundFork.CaptureHub.v2.Ready");
-  if (ready == nullptr) return true;
-  const bool hub_ready = WaitForSingleObject(ready, 0) == WAIT_OBJECT_0;
-  CloseHandle(ready);
-  return !hub_ready;
+bool relay_output_ready() {
+  soundfork::platform::UniqueHandle ready{OpenEventW(
+      SYNCHRONIZE, FALSE, soundfork::capture::kRelayOutputReadyEventName)};
+  return ready && WaitForSingleObject(ready.value, 0) == WAIT_OBJECT_0;
 }
 
 std::wstring executable_path() {
@@ -677,7 +668,8 @@ std::wstring quote_argument(std::wstring_view argument) {
 }
 
 bool start_relay(
-    const Endpoint& endpoint, UiLanguage language, std::wstring* error, HANDLE* child = nullptr) {
+    std::wstring_view endpoint_id, UiLanguage language,
+    std::wstring* error, soundfork::platform::UniqueHandle& child) {
   if (!soundfork::capture::relay_enabled()) {
     *error = language == UiLanguage::korean ? L"오디오 전달 사용을 켜세요." : L"Enable audio forwarding first.";
     return false;
@@ -692,7 +684,7 @@ bool start_relay(
     return false;
   }
   std::wstring command = quote_argument(relay_path) + L" --endpoint-id " +
-                         quote_argument(endpoint.id) +
+                         quote_argument(endpoint_id) +
                          L" --system-share --persistent";
   std::vector<wchar_t> mutable_command(command.begin(), command.end());
   mutable_command.push_back(L'\0');
@@ -717,8 +709,7 @@ bool start_relay(
   }
   CloseHandle(process.hThread);
   diagnostics::log().write(diagnostics::Level::info, "relay_spawned", "child_pid=" + std::to_string(process.dwProcessId));
-  if (child != nullptr) *child = process.hProcess;
-  else CloseHandle(process.hProcess);
+  child.reset(process.hProcess);
   return true;
 }
 
@@ -1158,31 +1149,41 @@ void notify_startup_error(AppState* state) {
   data.uFlags = NIF_INFO;
   data.dwInfoFlags = NIIF_WARNING;
   wcscpy_s(data.szInfoTitle, L"SoundFork");
-  const auto message = std::wstring(startup_strings(state->language).failed) + state->startup_error;
+  const auto message = std::wstring(startup_strings(state->language).failed) + state->relay_error;
   wcsncpy_s(data.szInfo, message.c_str(), _TRUNCATE);
   (void)Shell_NotifyIconW(NIM_MODIFY, &data);
+}
+
+void poll_relay_process(AppState* state) {
+  if (!state->relay_process || WaitForSingleObject(state->relay_process.value, 0) != WAIT_OBJECT_0) return;
+  DWORD code = 0;
+  const bool exited = GetExitCodeProcess(state->relay_process.value, &code) != FALSE;
+  state->relay_process.reset();
+  if (!exited || code == 0 || code == soundfork::capture::kRelayAlreadyRunning) return;
+  diagnostics::log().write(diagnostics::Level::error, "relay_process_exit", "exit_code=" + std::to_string(code));
+  state->relay_error = (state->language == UiLanguage::korean ? L"릴레이 종료 코드 " : L"Relay exit code ") +
+      std::to_wstring(code);
+  if (state->relay_started_at_login) notify_startup_error(state);
 }
 
 void start_saved_relay(AppState* state) {
   if (soundfork::control::RelaySettings{}.mode() !=
       soundfork::control::RelayMode::entire_screen) return;
   if (!soundfork::control::RelaySettings{}.startup_enabled(executable_path())) return;
-  if (relay_is_running()) return;
+  if (state->relay_process) return;
+  state->relay_started_at_login = true;
   const auto& text = startup_strings(state->language);
   const auto saved = read_saved_endpoint();
   const auto endpoint = std::find_if(state->endpoints.begin(), state->endpoints.end(),
       [&](const Endpoint& item) { return equals_ignore_case(item.id, saved); });
   if (saved.empty() || (endpoint != state->endpoints.end() && !is_broadcast_endpoint(*endpoint))) {
-    state->startup_error = text.missing;
-  } else if (capture_consumer_is_active()) {
-    state->startup_error = ui_strings(state->language).another_consumer;
+    state->relay_error = text.missing;
   } else {
     // No default-device fallback. Persistent relay already waits for the game
     // and reconnects only to the exact saved endpoint, including late logon devices.
-    Endpoint target{L"", saved, EndpointKind::other};
-    (void)start_relay(target, state->language, &state->startup_error, &state->startup_process);
+    (void)start_relay(saved, state->language, &state->relay_error, state->relay_process);
   }
-  if (!state->startup_error.empty()) notify_startup_error(state);
+  if (!state->relay_error.empty()) notify_startup_error(state);
 }
 
 bool asio_stream_is_active() {
@@ -1398,6 +1399,8 @@ void update_status(AppState* state) {
 
   const bool relay_running = relay_is_running();
   const auto relay_mode = soundfork::control::RelaySettings{}.mode();
+  const bool output_ready = relay_running && relay_output_ready();
+  const bool relay_starting = !relay_running && static_cast<bool>(state->relay_process);
   const auto* broadcast_endpoint = selected_broadcast_endpoint(*state);
   text << L"\r\n" << strings.broadcast << L": ";
   if (broadcast_endpoint) {
@@ -1421,12 +1424,15 @@ void update_status(AppState* state) {
                       ? startup.preserved : startup.enabled)
                : startup.disabled)
        << L"\r\n";
-  if (!state->startup_error.empty()) text << startup.failed << state->startup_error << L"\r\n";
+  if (!state->relay_error.empty()) {
+    if (state->relay_started_at_login) text << startup.failed;
+    text << state->relay_error << L"\r\n";
+  }
   const auto saved = read_saved_endpoint();
   if (!saved.empty() && std::none_of(state->endpoints.begin(), state->endpoints.end(),
       [&](const Endpoint& item) { return equals_ignore_case(item.id, saved); }))
     text << startup.missing << L"\r\n";
-  if (relay_running && (broadcast_endpoint == nullptr || !stream.producer_active))
+  if (relay_running && !output_ready)
     text << startup.waiting << L"\r\n";
   text << strings.discord_mode << L"\r\n";
   text << strings.application_share_note;
@@ -1449,7 +1455,7 @@ void update_status(AppState* state) {
   const soundfork::control::ControlStatus summary{
       ready, relay_running,
       broadcast_endpoint != nullptr,
-      stream.producer_active, state->startup_error};
+      stream.producer_active, state->relay_error};
   const int observed = (relay_running ? 1 : 0) | (stream.producer_active ? 2 : 0) |
       (summary.device_available ? 4 : 0);
   if (observed != state->logged_status) {
@@ -1461,11 +1467,12 @@ void update_status(AppState* state) {
   const bool korean = state->language == UiLanguage::korean;
   std::wstring footer = ready ? (korean ? L"재생 설정 준비됨" : L"Playback configured")
       : (korean ? L"재생 설정 확인 필요" : L"Check playback settings");
-  footer += relay_running ? (korean ? L" · 오디오 전달 실행 중" : L" · Forwarding running")
+  footer += output_ready ? (korean ? L" · 전달 출력 연결됨" : L" · Forwarding output connected")
+      : (relay_running || relay_starting) ? (korean ? L" · 오디오 전달 연결 대기" : L" · Waiting for forwarding")
       : (korean ? L" · 오디오 전달 중지됨" : L" · Forwarding stopped");
-  if (!state->startup_error.empty()) footer = korean
-      ? L"자동 전달 시작 실패 · 연결 정보에서 진단을 확인하세요."
-      : L"Automatic forwarding failed · See Connection diagnostics.";
+  if (!state->relay_error.empty()) footer = korean
+      ? L"오디오 전달 실패 · 연결 정보에서 진단을 확인하세요."
+      : L"Audio forwarding failed · See Connection diagnostics.";
   SetWindowTextW(state->status, footer.c_str());
   update_panel_status(state, registration, stream, stream_observed && stream.producer_active);
   SendMessageW(state->startup_checkbox, BM_SETCHECK,
@@ -1477,8 +1484,8 @@ void update_status(AppState* state) {
                            ? relay_mode_strings(state->language).starts_with_game
                            : strings.start_relay));
   EnableWindow(state->relay_button,
-      (soundfork::capture::relay_enabled() &&
-       relay_mode == soundfork::control::RelayMode::entire_screen) || relay_running);
+      relay_running || (!relay_starting && soundfork::capture::relay_enabled() &&
+                        relay_mode == soundfork::control::RelayMode::entire_screen));
   SendMessageW(state->relay_enabled, BM_SETCHECK,
       soundfork::capture::relay_enabled() ? BST_CHECKED : BST_UNCHECKED, 0);
   if (stream.format.frames_per_block != 0 && stream.format.sample_rate != 0 &&
@@ -2309,17 +2316,7 @@ LRESULT CALLBACK window_proc(
     }
     case WM_TIMER:
       if (wparam == kRefreshTimer) {
-        if (state->startup_process != nullptr &&
-            WaitForSingleObject(state->startup_process, 0) == WAIT_OBJECT_0) {
-          DWORD code = 0;
-          if (GetExitCodeProcess(state->startup_process, &code) && code != 0 && code != 10) {
-            diagnostics::log().write(diagnostics::Level::error, "startup_relay_exit", "exit_code=" + std::to_string(code));
-            state->startup_error = std::to_wstring(code);
-            notify_startup_error(state);
-          }
-          CloseHandle(state->startup_process);
-          state->startup_process = nullptr;
-        }
+        poll_relay_process(state);
         if (GetTickCount64() >= state->next_endpoint_probe &&
             SendMessageW(state->endpoint_combo, CB_GETDROPPEDSTATE, 0, 0) == FALSE) {
           state->next_endpoint_probe = GetTickCount64() + 5000;
@@ -2724,11 +2721,7 @@ LRESULT CALLBACK window_proc(
       }
       if (control == kToggleRelay && HIWORD(wparam) == BN_CLICKED) {
         std::wstring error;
-        state->startup_error.clear();
-        if (state->startup_process != nullptr) {
-          CloseHandle(state->startup_process);
-          state->startup_process = nullptr;
-        }
+        poll_relay_process(state);
         if (relay_is_running()) {
           if (!stop_relay(state->language, &error)) {
             MessageBoxW(window, error.c_str(), L"SoundFork", MB_ICONERROR);
@@ -2738,14 +2731,7 @@ LRESULT CALLBACK window_proc(
           MessageBoxW(window, relay_mode_strings(state->language).restart_game,
               L"SoundFork", MB_ICONINFORMATION);
         } else {
-          if (capture_consumer_is_active()) {
-            MessageBoxW(
-                window,
-                strings.another_consumer,
-                L"SoundFork",
-                MB_ICONWARNING);
-            return 0;
-          }
+          if (state->relay_process) return 0;
           const auto* endpoint = selected_broadcast_endpoint(*state);
           if (!endpoint) {
             MessageBoxW(
@@ -2756,11 +2742,12 @@ LRESULT CALLBACK window_proc(
             return 0;
           }
           if (!save_endpoint(state, endpoint->id)) return 0;
-          if (!start_relay(*endpoint, state->language, &error)) {
-            MessageBoxW(window, error.c_str(), L"SoundFork", MB_ICONERROR);
+          state->relay_error.clear();
+          state->relay_started_at_login = false;
+          if (!start_relay(endpoint->id, state->language, &state->relay_error, state->relay_process)) {
+            MessageBoxW(window, state->relay_error.c_str(), L"SoundFork", MB_ICONERROR);
           }
         }
-        Sleep(100);
         update_status(state);
         return 0;
       }

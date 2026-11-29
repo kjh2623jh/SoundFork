@@ -77,8 +77,9 @@ The dedicated OBS plugin can receive the copied audio with forwarding disabled.
 
 The plugin or relay starts the hub automatically. It exits roughly two seconds
 after both consumers close and consumers reconnect after game/hub restarts. The
-diagnostic `soundfork_capture_monitor.exe` consumes the original ring exclusively;
-do not run it alongside the hub.
+hub waits for `soundfork_capture_monitor.exe` to release the raw stream if the
+monitor already holds it. Control shows **Forwarding output connected** once the
+relay starts a WASAPI session. Connection diagnostics report failed relay exit codes.
 
 Control is optional for playback. Closing its window while the relay runs hides
 it in the tray; exiting Control alone need not stop the relay or ASIO playback.

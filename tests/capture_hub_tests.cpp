@@ -74,10 +74,16 @@ int main(int argc, char** argv) {
     SharedRingPublisher producer;
     require(producer.open(48000, 64, names.input.c_str()), "input open failed");
     {
+      SharedRingReader monitor;
+      require(monitor.open(names.input.c_str()), "monitor could not claim raw stream");
       HubClient relay_client(HubRole::relay, scope);
       HubClient obs_client(HubRole::obs, scope);
       SharedRingReader relay;
       SharedRingReader obs;
+      await([&] { return relay_client.ensure_running(); }, "hub did not start with monitor attached");
+      require(!relay.open(relay_client.mapping_name()) && !obs.open(obs_client.mapping_name()),
+              "hub opened outputs before obtaining the raw stream");
+      monitor.close();
       await([&] {
         relay_client.ensure_running();
         return relay.is_open() || relay.open(relay_client.mapping_name());

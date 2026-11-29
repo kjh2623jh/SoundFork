@@ -262,6 +262,7 @@ SessionOutcome run_render_session(
     bool persistent,
     ULONGLONG run_deadline,
     const soundfork::capture::RelayStop& stop,
+    HANDLE output_ready,
     soundfork::capture::SharedRingReader* reader,
     RelayMetrics* metrics) {
   if (endpoint == nullptr || reader == nullptr || metrics == nullptr) {
@@ -398,6 +399,11 @@ SessionOutcome run_render_session(
   soundfork::capture::RelayRenderClock clock(
       format.sample_rate, format.frames_per_block,
       reserve_frames);
+  struct OutputSession {
+    HANDLE event;
+    ~OutputSession() { if (event) ResetEvent(event); }
+  } output_session{output_ready};
+  if (output_ready) SetEvent(output_ready);
   std::uint64_t prebuffer_silent_frames = 0;
   SessionOutcome outcome = SessionOutcome::complete;
   const char* reason = "deadline";
@@ -630,6 +636,7 @@ int soundfork_relay_main(int argc, wchar_t** argv, HANDLE private_stop) {
 
   HandleCloser singleton;
   HandleCloser stop_event;
+  HandleCloser output_ready;
 
   int exit_code = 0;
   {
@@ -653,9 +660,12 @@ int soundfork_relay_main(int argc, wchar_t** argv, HANDLE private_stop) {
 
     singleton.value =
         CreateMutexW(nullptr, FALSE, soundfork::capture::kRelaySingletonName);
-    if (singleton.value == nullptr || GetLastError() == ERROR_ALREADY_EXISTS) {
+    if (singleton.value == nullptr) {
+      return soundfork::capture::kRelayControlFailed;
+    }
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
       std::wcerr << L"Another SoundFork Discord relay is already running\n";
-      return 10;
+      return soundfork::capture::kRelayAlreadyRunning;
     }
     diagnostics::initialize_log(diagnostics::Component::relay, SOUNDFORK_VERSION_STRING);
     diagnostics::log().write(diagnostics::Level::info, "relay_start", "waiting_for_source=1");
@@ -663,8 +673,10 @@ int soundfork_relay_main(int argc, wchar_t** argv, HANDLE private_stop) {
         nullptr, TRUE, FALSE, soundfork::capture::kRelayStopEventName);
     if (stop_event.value == nullptr) {
       std::wcerr << L"Cannot create the relay stop event\n";
-      return 10;
+      return soundfork::capture::kRelayControlFailed;
     }
+    output_ready.value = CreateEventW(nullptr, TRUE, FALSE, soundfork::capture::kRelayOutputReadyEventName);
+    if (output_ready.value) ResetEvent(output_ready.value);
     const soundfork::capture::RelayStop stop(stop_event.value, private_stop);
 
     soundfork::capture::HubClient hub(soundfork::capture::HubRole::relay);
@@ -752,6 +764,7 @@ int soundfork_relay_main(int argc, wchar_t** argv, HANDLE private_stop) {
           persistent,
           run_deadline,
           stop,
+          output_ready.value,
           &reader,
           &metrics);
       if (outcome == SessionOutcome::fatal) {

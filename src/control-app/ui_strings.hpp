@@ -69,7 +69,6 @@ struct UiStrings {
   const wchar_t* select_backend;
   const wchar_t* backend_updated;
   const wchar_t* backend_update_failed;
-  const wchar_t* another_consumer;
   const wchar_t* select_endpoint;
   const wchar_t* open_vb_cable_failed;
   const wchar_t* com_initialization_failed;

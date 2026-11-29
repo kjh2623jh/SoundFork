@@ -172,7 +172,11 @@ void check_obs(AppState& state) {
 }
 }  // namespace
 
-int wmain() {
+int wmain(int argc, wchar_t** argv) {
+  if (argc == 2 && std::wstring_view(argv[1]) == L"--relay-test-failure") return 8;
+  if (argc == 2 && std::wstring_view(argv[1]) == L"--relay-test-duplicate") {
+    return soundfork::capture::kRelayAlreadyRunning;
+  }
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 2;
   struct ComEnd { ~ComEnd() { CoUninitialize(); } } com_end;
   try {
@@ -202,6 +206,22 @@ int wmain() {
     if (!window) throw std::runtime_error("test window failed");
     struct WindowEnd { HWND value; ~WindowEnd() { if (IsWindow(value)) DestroyWindow(value); } } window_end{window};
     require_ui(create_controls(&state), "production controls failed");
+    for (const auto* arg : {L"--relay-test-failure", L"--relay-test-duplicate"}) {
+      const auto exe = executable_path();
+      auto command = quote_argument(exe) + L" " + arg;
+      STARTUPINFOW startup{sizeof(startup)};
+      PROCESS_INFORMATION process{};
+      require_ui(CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+          nullptr, nullptr, &startup, &process) != FALSE, "relay exit fixture could not start");
+      soundfork::platform::UniqueHandle thread{process.hThread};
+      state.relay_error.clear();
+      state.relay_process.reset(process.hProcess);
+      require_ui(WaitForSingleObject(process.hProcess, 5000) == WAIT_OBJECT_0, "relay exit fixture did not exit");
+      poll_relay_process(&state);
+      require_ui(!state.relay_process &&
+          (std::wstring_view(arg) == L"--relay-test-failure") == !state.relay_error.empty(),
+          "worker exit did not distinguish failure from an already running relay");
+    }
     rebuild_menu(&state);
     populate_backend_combo(&state);
     populate_endpoint_combo(&state);
