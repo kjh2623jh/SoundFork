@@ -36,7 +36,8 @@ LRESULT CALLBACK test_proc(HWND window, UINT message, WPARAM wparam, LPARAM lpar
     const auto id = LOWORD(wparam);
     const bool navigation = id >= kNavigate && id < kNavigate + kPageCount;
     const bool preference = id == kChannels || id == kDisplayLanguage || id == kAutomaticUpdateNotifications;
-    if (!navigation && !preference && id != kShowDiagnostics) return 0;
+    const bool endpoint_selection = id == kEndpointCombo && HIWORD(wparam) == CBN_SELCHANGE;
+    if (!navigation && !preference && !endpoint_selection && id != kShowDiagnostics) return 0;
   }
   return window_proc(window, message, wparam, lparam);
 }
@@ -285,6 +286,22 @@ int wmain() {
       refresh_endpoint_combo(&state, {cable, mixer}, L"cable");
       require_ui(SendMessageW(combo, CB_GETCOUNT, 0, 0) == 2 &&
           SendMessageW(combo, CB_GETCURSEL, 0, 0) == 0, "returning endpoint not selected by ID");
+
+      const auto saved = read_saved_endpoint();
+      const Endpoint speakers{L"Speakers", L"physical", EndpointKind::other};
+      refresh_endpoint_combo(&state, {speakers, mixer, cable}, L"vaio");
+      SendMessageW(window, WM_COMMAND, MAKEWPARAM(kEndpointCombo, CBN_SELCHANGE), 0);
+      require_ui(read_saved_endpoint() == L"vaio", "selection did not save the matching device ID");
+      for (const int invalid_selection : {0, -1}) {
+        SendMessageW(combo, CB_SETCURSEL, invalid_selection, 0);
+        require_ui(selected_broadcast_endpoint(state) == nullptr, "unsupported or empty selection accepted");
+        SendMessageW(window, WM_COMMAND, MAKEWPARAM(kEndpointCombo, CBN_SELCHANGE), 0);
+        require_ui(read_saved_endpoint() == L"vaio", "invalid selection replaced saved device");
+      }
+      const auto restored = saved.empty()
+          ? RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\SoundFork", L"RelayEndpointId")
+          : soundfork::control::RelaySettings{}.save_endpoint(saved);
+      require_ui(restored == ERROR_SUCCESS, "restore test endpoint");
       populate_endpoint_combo(&state);
     }
     {

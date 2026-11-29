@@ -422,6 +422,17 @@ bool is_broadcast_endpoint(const Endpoint& endpoint) {
   return endpoint.kind != EndpointKind::other;
 }
 
+const Endpoint* selected_endpoint(const AppState& state) {
+  const auto selected = SendMessageW(state.endpoint_combo, CB_GETCURSEL, 0, 0);
+  if (selected < 0 || static_cast<std::size_t>(selected) >= state.endpoints.size()) return nullptr;
+  return &state.endpoints[static_cast<std::size_t>(selected)];
+}
+
+const Endpoint* selected_broadcast_endpoint(const AppState& state) {
+  const auto* endpoint = selected_endpoint(state);
+  return endpoint && is_broadcast_endpoint(*endpoint) ? endpoint : nullptr;
+}
+
 std::vector<AsioDriver> enumerate_asio_drivers() {
   std::vector<AsioDriver> drivers;
   RegistryKey root;
@@ -1387,16 +1398,9 @@ void update_status(AppState* state) {
 
   const bool relay_running = relay_is_running();
   const auto relay_mode = soundfork::control::RelaySettings{}.mode();
-  const LRESULT selected =
-      SendMessageW(state->endpoint_combo, CB_GETCURSEL, 0, 0);
-  const Endpoint* broadcast_endpoint =
-      selected >= 0 &&
-              static_cast<std::size_t>(selected) < state->endpoints.size()
-          ? &state->endpoints[static_cast<std::size_t>(selected)]
-          : nullptr;
+  const auto* broadcast_endpoint = selected_broadcast_endpoint(*state);
   text << L"\r\n" << strings.broadcast << L": ";
-  if (broadcast_endpoint != nullptr &&
-      is_broadcast_endpoint(*broadcast_endpoint)) {
+  if (broadcast_endpoint) {
     text << strings.ready << L" (" << endpoint_kind_name(broadcast_endpoint->kind)
          << L")\r\n";
   } else {
@@ -1444,7 +1448,7 @@ void update_status(AppState* state) {
   }
   const soundfork::control::ControlStatus summary{
       ready, relay_running,
-      broadcast_endpoint != nullptr && is_broadcast_endpoint(*broadcast_endpoint),
+      broadcast_endpoint != nullptr,
       stream.producer_active, state->startup_error};
   const int observed = (relay_running ? 1 : 0) | (stream.producer_active ? 2 : 0) |
       (summary.device_available ? 4 : 0);
@@ -2151,12 +2155,8 @@ void rebuild_menu(AppState* state) {
 void apply_language(AppState* state, UiLanguage language, bool persist) {
   const bool language_changed = state->language != language;
   std::wstring selected_endpoint_id;
-  const LRESULT selected =
-      SendMessageW(state->endpoint_combo, CB_GETCURSEL, 0, 0);
-  if (selected >= 0 &&
-      static_cast<std::size_t>(selected) < state->endpoints.size()) {
-    selected_endpoint_id =
-        state->endpoints[static_cast<std::size_t>(selected)].id;
+  if (const auto* endpoint = selected_endpoint(*state)) {
+    selected_endpoint_id = endpoint->id;
   }
   state->language = language;
   if (persist) {
@@ -2482,10 +2482,8 @@ LRESULT CALLBACK window_proc(
         return 0;
       }
       if (control == kEndpointCombo && HIWORD(wparam) == CBN_SELCHANGE) {
-        const auto selected = SendMessageW(state->endpoint_combo, CB_GETCURSEL, 0, 0);
-        if (selected >= 0 && static_cast<std::size_t>(selected) < state->endpoints.size() &&
-            is_broadcast_endpoint(state->endpoints[static_cast<std::size_t>(selected)])) {
-          if (!save_endpoint(state, state->endpoints[static_cast<std::size_t>(selected)].id))
+        if (const auto* endpoint = selected_broadcast_endpoint(*state)) {
+          if (!save_endpoint(state, endpoint->id))
             populate_endpoint_combo(state);
         }
         update_status(state);
@@ -2532,19 +2530,14 @@ LRESULT CALLBACK window_proc(
         soundfork::control::RelaySettings settings;
         const auto previous_mode = settings.mode();
         if (mode == soundfork::control::RelayMode::application) {
-          const auto endpoint = SendMessageW(
-              state->endpoint_combo, CB_GETCURSEL, 0, 0);
-          if (endpoint < 0 ||
-              static_cast<std::size_t>(endpoint) >= state->endpoints.size() ||
-              !is_broadcast_endpoint(
-                  state->endpoints[static_cast<std::size_t>(endpoint)])) {
+          const auto* endpoint = selected_broadcast_endpoint(*state);
+          if (!endpoint) {
             MessageBoxW(window, ui_strings(state->language).select_endpoint,
                 L"SoundFork", MB_ICONWARNING);
             populate_relay_mode_combo(state);
             return 0;
           }
-          if (!save_endpoint(
-                  state, state->endpoints[static_cast<std::size_t>(endpoint)].id)) {
+          if (!save_endpoint(state, endpoint->id)) {
             populate_relay_mode_combo(state);
             return 0;
           }
@@ -2590,14 +2583,13 @@ LRESULT CALLBACK window_proc(
         const auto exe = executable_path();
         const bool enable = SendMessageW(state->startup_checkbox, BM_GETCHECK, 0, 0) == BST_CHECKED;
         if (enable) {
-          const auto selected = SendMessageW(state->endpoint_combo, CB_GETCURSEL, 0, 0);
-          if (selected < 0 || static_cast<std::size_t>(selected) >= state->endpoints.size() ||
-              !is_broadcast_endpoint(state->endpoints[static_cast<std::size_t>(selected)])) {
+          const auto* endpoint = selected_broadcast_endpoint(*state);
+          if (!endpoint) {
             MessageBoxW(window, ui_strings(state->language).select_endpoint, L"SoundFork", MB_ICONWARNING);
             update_status(state);
             return 0;
           }
-          if (!save_endpoint(state, state->endpoints[static_cast<std::size_t>(selected)].id)) {
+          if (!save_endpoint(state, endpoint->id)) {
             update_status(state);
             return 0;
           }
@@ -2754,10 +2746,8 @@ LRESULT CALLBACK window_proc(
                 MB_ICONWARNING);
             return 0;
           }
-          const LRESULT selected =
-              SendMessageW(state->endpoint_combo, CB_GETCURSEL, 0, 0);
-          if (selected < 0 ||
-              static_cast<std::size_t>(selected) >= state->endpoints.size()) {
+          const auto* endpoint = selected_broadcast_endpoint(*state);
+          if (!endpoint) {
             MessageBoxW(
                 window,
                 strings.select_endpoint,
@@ -2765,14 +2755,8 @@ LRESULT CALLBACK window_proc(
                 MB_ICONWARNING);
             return 0;
           }
-          const Endpoint& endpoint =
-              state->endpoints[static_cast<std::size_t>(selected)];
-          if (!is_broadcast_endpoint(endpoint)) {
-            MessageBoxW(window, strings.select_endpoint, L"SoundFork", MB_ICONWARNING);
-            return 0;
-          }
-          if (!save_endpoint(state, endpoint.id)) return 0;
-          if (!start_relay(endpoint, state->language, &error)) {
+          if (!save_endpoint(state, endpoint->id)) return 0;
+          if (!start_relay(*endpoint, state->language, &error)) {
             MessageBoxW(window, error.c_str(), L"SoundFork", MB_ICONERROR);
           }
         }
