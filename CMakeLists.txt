@@ -132,6 +132,9 @@ target_include_directories(soundfork_com_tests PRIVATE
   "${SOUNDFORK_SDK_DIR}"
 )
 target_link_libraries(soundfork_com_tests PRIVATE soundfork_warnings ole32)
+target_compile_definitions(soundfork_com_tests PRIVATE
+  "SOUNDFORK_TEST_DRIVER_PATH=L\"$<TARGET_FILE:soundfork_driver>\""
+)
 add_dependencies(soundfork_com_tests soundfork_driver)
 
 add_executable(soundfork_host
@@ -392,7 +395,7 @@ if(BUILD_TESTING)
   set_tests_properties(soundfork_soak_ci_tests PROPERTIES TIMEOUT 60 LABELS "audio;accelerated;ci")
   add_test(
     NAME soundfork_com_server_tests
-    COMMAND soundfork_com_tests $<TARGET_FILE:soundfork_driver>
+    COMMAND soundfork_com_tests
   )
   add_test(NAME soundfork_host_list COMMAND soundfork_host --list)
   add_test(NAME soundfork_capture_ring_tests COMMAND soundfork_capture_tests)

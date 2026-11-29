@@ -687,6 +687,15 @@ PR·`main` CI는 Windows Debug·Release 빌드·CTest, Release 정적 분석과 
 
 ### CodeQL과 의존성
 
+2026-11-30 알림 검토에서 #2·#3·#6은 테스트의 DLL 경로, NaN 샘플 주소,
+에너지 계산 정밀도를 명확하게 수정했다. #4·#5의 Windows 출력 리샘플러는
+`float` 곱셈과 `double` 누적을 유지했다. MSVC x64 Release의 독립 비교에서
+32·44.1·96·192 kHz 출력을 64프레임 단위로 처리했을 때, `double` 곱셈의
+처리 시간은 설정별 7회 쌍 비교의 중앙값 기준 약 13~16% 길었고 최대 출력
+차이는 약 `1.2e-7`이었다. 오디오 장치나 종단 지연을 측정한 수치는 아니다.
+#1의 OBS SDK 32.2.2 `calldata_get_ptr`는 `calldata_set_ptr`가 저장한 포인터
+값과 같은 크기를 읽는다. SoundFork 코드에는 이 함수의 직접 호출이 없다.
+
 CodeQL은 `main` push·PR·매주 화요일 03:23 UTC·수동 실행에서 OBS 포함 Windows
 C/C++ 빌드를 직접 추적하고 `security-extended` 결과를 Security → Code scanning에
 등록한다. 기존 CI·배포와 독립적이며 분석 실행 성공이 경고 0개라는 의미는 아니다.

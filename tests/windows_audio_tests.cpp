@@ -220,7 +220,10 @@ void test_resampler() {
         input[i*2] = input[i*2+1] = static_cast<float>(0.1 * std::sin(i * 6.283185307179586 * 20000 / 48000));
       whole.process(input.data(), outputs, a.data());
       double energy = 0;
-      for(unsigned i = 256; i < outputs; ++i) energy += a[i*2] * a[i*2];
+      for(unsigned i = 256; i < outputs; ++i) {
+        const double sample = a[i * 2];
+        energy += sample * sample;
+      }
       require(std::sqrt(energy / (outputs - 256)) < 0.001, "downsampling alias rejection");
     }
   }

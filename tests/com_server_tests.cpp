@@ -19,14 +19,11 @@ int fail(const char* message) {
 
 }  // namespace
 
-int wmain(int argc, wchar_t** argv) {
-  if (argc != 2) {
-    return fail("expected path to soundfork_driver.dll");
-  }
-
-  HMODULE module = LoadLibraryW(argv[1]);
+int main() {
+  HMODULE module = LoadLibraryExW(SOUNDFORK_TEST_DRIVER_PATH, nullptr,
+      LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
   if (module == nullptr) {
-    return fail("LoadLibraryW failed");
+    return fail("could not load the built soundfork_driver.dll");
   }
 
   auto get_class_object = reinterpret_cast<GetClassObjectFn>(

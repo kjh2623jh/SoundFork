@@ -762,6 +762,16 @@ Suffix tags publish prereleases; plain version tags publish normal releases.
 
 ### CodeQL and dependencies
 
+The 2026-11-30 alert review changed the test DLL path, NaN sample address, and
+energy calculation precision for #2, #3 and #6. For #4 and #5, the Windows
+output resampler keeps float products with double accumulators. A standalone
+MSVC x64 Release comparison at 32, 44.1, 96 and 192 kHz, using 64 output frames
+per block, measured about 13–16% more processing time for double products
+(median of seven paired runs per rate) and a peak output difference of about
+`1.2e-7`. This measures the resampler in isolation. For #1, OBS SDK 32.2.2's
+`calldata_get_ptr` reads the same pointer-sized payload written by
+`calldata_set_ptr`. SoundFork has no direct calls to the reader.
+
 CodeQL passes `-SkipTests`: it still compiles test sources, but does not duplicate
 child-process execution tests under the process tracer. Full execution tests
 remain in normal Debug/Release CI and releases. Build-policy tests verify that

@@ -44,7 +44,7 @@ void test_decoders() {
   require(!decode_planar(SampleFormat::invalid, 4, payload, 32, floats.data(), 8), "invalid enum accepted");
   require(!decode_planar(SampleFormat::s32le, UINT32_MAX, payload, 32, integers.data(), 8), "oversized frames accepted");
   require(!decode_planar(SampleFormat::s32le, 4, payload, 32, integers.data(), 7), "short output accepted");
-  require(decode_int32(reinterpret_cast<const std::byte*>(values.data()) + 6 * 4, SampleFormat::f32le) == 0, "NaN not silent");
+  require(decode_int32(reinterpret_cast<const std::byte*>(&values[6]), SampleFormat::f32le) == 0, "NaN not silent");
 }
 void write_word(std::byte* out, std::uint64_t word, unsigned bytes, bool msb) {
   for(unsigned b=0;b<bytes;++b) out[b]=static_cast<std::byte>((word >> ((msb ? bytes-1-b : b)*8)) & 255);
