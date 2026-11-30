@@ -18,6 +18,7 @@
 #include <iomanip>
 #include <iterator>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -168,6 +169,13 @@ struct PanelControls {
   bool ready = false;
 };
 
+struct RelayBufferDisplay {
+  UiLanguage language;
+  std::uint32_t sample_rate = 0;
+  std::uint32_t frames_per_block = 0;
+  bool operator==(const RelayBufferDisplay&) const = default;
+};
+
 struct AppState {
   PanelControls panel;
   HWND window = nullptr;
@@ -181,6 +189,7 @@ struct AppState {
   HWND relay_mode_combo = nullptr;
   HWND relay_enabled = nullptr;
   HWND relay_buffer = nullptr;
+  std::optional<RelayBufferDisplay> relay_buffer_display;
   HWND output_group = nullptr;
   HWND forwarding_group = nullptr;
   HWND buffer_label = nullptr;
@@ -1336,6 +1345,39 @@ void show_tray_menu(AppState* state) {
 void update_panel_status(AppState* state, const RegistrationStatus& registration,
     const soundfork::capture::StreamStatus& stream, bool active);
 
+void refresh_relay_buffer_labels(AppState& state, const soundfork::capture::StreamFormat& format) {
+  const HWND combo = state.relay_buffer;
+  if (!combo) return;
+  RelayBufferDisplay display{state.language};
+  if (format.sample_rate != 0 && format.frames_per_block != 0) {
+    display.sample_rate = format.sample_rate;
+    display.frames_per_block = format.frames_per_block;
+  }
+  if (state.relay_buffer_display == display || SendMessageW(combo, CB_GETDROPPEDSTATE, 0, 0)) return;
+
+  const auto selected = SendMessageW(combo, CB_GETCURSEL, 0, 0);
+  const bool korean = display.language == UiLanguage::korean;
+  SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+  for (const auto requested : kRelayBuffers) {
+    std::wstring label;
+    if (display.sample_rate != 0) {
+      const auto frames = soundfork::capture::relay_target_frames(display.frames_per_block, requested);
+      std::wostringstream text;
+      if (requested == 0) text << (korean ? L"자동 — " : L"Auto — ");
+      text << frames << L" frames (" << std::fixed << std::setprecision(2)
+           << static_cast<double>(frames) * 1000.0 / display.sample_rate << L" ms)";
+      label = text.str();
+    } else if (requested == 0) {
+      label = korean ? L"자동 — ASIO 연결 대기" : L"Auto — waiting for ASIO";
+    } else {
+      label = std::to_wstring(requested) + L" frames";
+    }
+    SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+  }
+  SendMessageW(combo, CB_SETCURSEL, selected < 0 ? 0 : selected, 0);
+  state.relay_buffer_display = display;
+}
+
 void update_status(AppState* state) {
   const UiStrings& strings = ui_strings(state->language);
   const RegistrationStatus registration = query_registration();
@@ -1488,22 +1530,9 @@ void update_status(AppState* state) {
                         relay_mode == soundfork::control::RelayMode::entire_screen));
   SendMessageW(state->relay_enabled, BM_SETCHECK,
       soundfork::capture::relay_enabled() ? BST_CHECKED : BST_UNCHECKED, 0);
-  if (stream.format.frames_per_block != 0 && stream.format.sample_rate != 0 &&
-      !SendMessageW(state->relay_buffer, CB_GETDROPPEDSTATE, 0, 0)) {
-    const auto buffer_selected = SendMessageW(state->relay_buffer, CB_GETCURSEL, 0, 0);
-    for (int index = 0; index < static_cast<int>(std::size(kRelayBuffers)); ++index) {
-      const auto frames = soundfork::capture::relay_target_frames(
-          stream.format.frames_per_block, kRelayBuffers[index]);
-      std::wostringstream label;
-      if (index == 0) label << (state->language == UiLanguage::korean ? L"자동 — " : L"Auto — ");
-      label << frames << L" frames (" << std::fixed << std::setprecision(2)
-            << static_cast<double>(frames) * 1000.0 / stream.format.sample_rate << L" ms)";
-      SendMessageW(state->relay_buffer, CB_DELETESTRING, index, 0);
-      SendMessageW(state->relay_buffer, CB_INSERTSTRING, index,
-          reinterpret_cast<LPARAM>(label.str().c_str()));
-    }
-    SendMessageW(state->relay_buffer, CB_SETCURSEL, buffer_selected, 0);
-  }
+  refresh_relay_buffer_labels(*state, stream_observed && stream.producer_active &&
+      stream.capture_error == soundfork::capture::CaptureError::none
+      ? stream.format : soundfork::capture::StreamFormat{});
   EnableWindow(state->startup_checkbox,
       relay_mode == soundfork::control::RelayMode::entire_screen);
   SetWindowTextW(state->note,
@@ -1962,18 +1991,11 @@ bool create_controls(AppState* state) {
   state->endpoint_combo = combo(kEndpointCombo);
   state->buffer_label = label();
   state->relay_buffer = combo(kRelayBuffer);
+  refresh_relay_buffer_labels(*state, {});
   const DWORD saved_buffer = soundfork::capture::relay_preference(L"RelayBufferFrames", 0);
-  for (int index = 0; index < static_cast<int>(std::size(kRelayBuffers)); ++index) {
-    const auto frames = kRelayBuffers[index];
-    const auto text = frames == 0 ? (state->language == UiLanguage::korean
-                                         ? std::wstring(L"자동 — ASIO 연결 대기")
-                                         : std::wstring(L"Auto — waiting for ASIO"))
-                                  : std::to_wstring(frames) + L" frames";
-    SendMessageW(state->relay_buffer, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text.c_str()));
-    if (saved_buffer == frames) SendMessageW(state->relay_buffer, CB_SETCURSEL, index, 0);
-  }
-  if (SendMessageW(state->relay_buffer, CB_GETCURSEL, 0, 0) < 0)
-    SendMessageW(state->relay_buffer, CB_SETCURSEL, 0, 0);
+  const auto saved = std::find(std::begin(kRelayBuffers), std::end(kRelayBuffers), saved_buffer);
+  if (saved != std::end(kRelayBuffers))
+    SendMessageW(state->relay_buffer, CB_SETCURSEL, std::distance(std::begin(kRelayBuffers), saved), 0);
   state->refresh_button = button(kRefresh);
   state->vb_cable_button = button(kGetVbCable);
   state->startup_checkbox = button(kStartupRelay, BS_AUTOCHECKBOX);

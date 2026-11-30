@@ -284,6 +284,45 @@ int wmain(int argc, wchar_t** argv) {
     require_ui(SendMessageW(state.startup_checkbox, BM_GETCHECK, 0, 0) == expected_startup, "startup preference not synchronized");
     check_pages(state);
     {
+      const HWND combo = state.relay_buffer;
+      if (!combo) throw std::runtime_error("relay buffer list missing");
+      const auto selected = SendMessageW(combo, CB_GETCURSEL, 0, 0);
+      const auto language = state.language;
+      const auto automatic = [combo] {
+        const auto length = SendMessageW(combo, CB_GETLBTEXTLEN, 0, 0);
+        require_ui(length >= 0, "automatic buffer label missing");
+        std::wstring text(static_cast<std::size_t>(length) + 1, L'\0');
+        require_ui(SendMessageW(combo, CB_GETLBTEXT, 0, reinterpret_cast<LPARAM>(text.data())) == length,
+            "could not read automatic buffer label");
+        text.resize(static_cast<std::size_t>(length));
+        return text;
+      };
+      state.language = UiLanguage::english;
+      soundfork::capture::StreamFormat format{48000, 2, 64};
+      SendMessageW(combo, CB_SETCURSEL, 2, 0);
+      refresh_relay_buffer_labels(state, format);
+      require_ui(automatic() == L"Auto — 256 frames (5.33 ms)", "active buffer label incorrect");
+      require_ui(SendMessageW(combo, CB_SETITEMDATA, 0, 42) != CB_ERR, "could not mark buffer row");
+      refresh_relay_buffer_labels(state, format);
+      require_ui(SendMessageW(combo, CB_GETITEMDATA, 0, 0) == 42, "unchanged format rebuilt buffer list");
+
+      format.sample_rate = 96000;
+      refresh_relay_buffer_labels(state, format);
+      require_ui(automatic() == L"Auto — 256 frames (2.67 ms)", "sample-rate change did not refresh buffer labels");
+      format.frames_per_block = 128;
+      refresh_relay_buffer_labels(state, format);
+      require_ui(automatic() == L"Auto — 512 frames (5.33 ms)", "block size change did not refresh buffer labels");
+      state.language = UiLanguage::korean;
+      refresh_relay_buffer_labels(state, format);
+      require_ui(automatic() == L"자동 — 512 frames (5.33 ms)", "buffer label was not translated");
+      refresh_relay_buffer_labels(state, {});
+      require_ui(automatic() == L"자동 — ASIO 연결 대기" && SendMessageW(combo, CB_GETCURSEL, 0, 0) == 2,
+          "disconnected stream left stale timing or lost selection");
+      state.language = language;
+      SendMessageW(combo, CB_SETCURSEL, selected, 0);
+      update_status(&state);
+    }
+    {
       const Endpoint cable{L"CABLE Input", L"cable", EndpointKind::vb_cable};
       const Endpoint mixer{L"VoiceMeeter Input", L"vaio", EndpointKind::voicemeeter};
       const HWND combo = state.endpoint_combo;
