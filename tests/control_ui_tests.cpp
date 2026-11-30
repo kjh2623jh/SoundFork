@@ -327,6 +327,21 @@ int wmain(int argc, wchar_t** argv) {
       const Endpoint mixer{L"VoiceMeeter Input", L"vaio", EndpointKind::voicemeeter};
       const HWND combo = state.endpoint_combo;
       if (!combo) throw std::runtime_error("endpoint list missing");
+      refresh_endpoint_combo(&state, {mixer, cable}, L"");
+      require_ui(SendMessageW(combo, CB_GETCURSEL, 0, 0) == CB_ERR,
+          "suggested device was shown as selected before saving");
+      // Use an isolated registry and the installed executable name expected by the Run policy.
+      if (!relay_is_running()) {
+        for (const int index : {1, 0}) {
+          SendMessageW(state.relay_mode_combo, CB_SETCURSEL, index, 0);
+          change_relay_mode(&state, LR"(C:\SoundForkFixture\soundfork_control.exe)");
+          const auto expected_mode = index == 1 ? soundfork::control::RelayMode::application
+                                               : soundfork::control::RelayMode::entire_screen;
+          require_ui(soundfork::control::RelaySettings{}.mode() == expected_mode &&
+              read_saved_endpoint().empty() && !IsWindowEnabled(state.relay_button),
+              "saving a forwarding mode without a device changed the endpoint or allowed startup");
+        }
+      }
       refresh_endpoint_combo(&state, {mixer, cable}, L"cable");
       require_ui(SendMessageW(combo, CB_GETCURSEL, 0, 0) == 1, "saved endpoint not selected");
       constexpr LPARAM row_marker = 1234;
@@ -351,6 +366,7 @@ int wmain(int argc, wchar_t** argv) {
       refresh_endpoint_combo(&state, {speakers, mixer, cable}, L"vaio");
       SendMessageW(window, WM_COMMAND, MAKEWPARAM(kEndpointCombo, CBN_SELCHANGE), 0);
       require_ui(read_saved_endpoint() == L"vaio", "selection did not save the matching device ID");
+      require_ui(IsWindowEnabled(state.relay_button), "external start unavailable after selecting a device");
       for (const int invalid_selection : {0, -1}) {
         SendMessageW(combo, CB_SETCURSEL, invalid_selection, 0);
         require_ui(selected_broadcast_endpoint(state) == nullptr, "unsupported or empty selection accepted");

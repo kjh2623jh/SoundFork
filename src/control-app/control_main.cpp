@@ -1108,40 +1108,17 @@ void refresh_endpoint_combo(AppState* state, std::vector<Endpoint> endpoints,
     }
   }
   int selected_index = -1;
-  int vb_cable_index = -1;
-  int voicemeeter_desktop_index = -1;
-  int voicemeeter_index = -1;
   for (std::size_t index = 0; index < state->endpoints.size(); ++index) {
     const auto& endpoint = state->endpoints[index];
     if (equals_ignore_case(endpoint.id, saved) && is_broadcast_endpoint(endpoint)) {
       selected_index = static_cast<int>(index);
+      break;
     }
-    if (endpoint.kind == EndpointKind::vb_cable) {
-      if (vb_cable_index < 0) {
-        vb_cable_index = static_cast<int>(index);
-      }
-    } else if (endpoint.kind == EndpointKind::voicemeeter) {
-      if (voicemeeter_index < 0) {
-        voicemeeter_index = static_cast<int>(index);
-      }
-      const auto lower = lowercase(endpoint.name);
-      if (lower.find(L"voicemeeterdesktop") != std::wstring::npos ||
-          lower.find(L"voicemeeter input") != std::wstring::npos) {
-        voicemeeter_desktop_index = static_cast<int>(index);
-      }
-    }
-  }
-  if (selected_index < 0 && saved.empty()) {
-    selected_index = vb_cable_index >= 0
-                         ? vb_cable_index
-                         : (voicemeeter_desktop_index >= 0
-                                ? voicemeeter_desktop_index
-                                : voicemeeter_index);
   }
   if (SendMessageW(state->endpoint_combo, CB_GETCURSEL, 0, 0) != selected_index) {
     SendMessageW(state->endpoint_combo, CB_SETCURSEL, selected_index, 0);
   }
-  if (state->panel.page == 1 && had_vb_cable != (vb_cable_index >= 0)) {
+  if (state->panel.page == 1 && had_vb_cable != has_vb_cable(*state)) {
     layout_controls(state, 0);
   }
 }
@@ -1517,6 +1494,7 @@ void update_status(AppState* state) {
   update_panel_status(state, registration, stream, stream_observed && stream.producer_active);
   SendMessageW(state->startup_checkbox, BM_SETCHECK,
       startup_preferred ? BST_CHECKED : BST_UNCHECKED, 0);
+  const bool forwarding_enabled = soundfork::capture::relay_enabled();
   SetWindowTextW(
       state->relay_button,
       relay_running ? strings.stop_relay
@@ -1524,10 +1502,10 @@ void update_status(AppState* state) {
                            ? relay_mode_strings(state->language).starts_with_game
                            : strings.start_relay));
   EnableWindow(state->relay_button,
-      relay_running || (!relay_starting && soundfork::capture::relay_enabled() &&
+      relay_running || (!relay_starting && forwarding_enabled && broadcast_endpoint &&
                         relay_mode == soundfork::control::RelayMode::entire_screen));
   SendMessageW(state->relay_enabled, BM_SETCHECK,
-      soundfork::capture::relay_enabled() ? BST_CHECKED : BST_UNCHECKED, 0);
+      forwarding_enabled ? BST_CHECKED : BST_UNCHECKED, 0);
   refresh_relay_buffer_labels(*state, stream_observed && stream.producer_active &&
       stream.capture_error == soundfork::capture::CaptureError::none
       ? stream.format : soundfork::capture::StreamFormat{});
@@ -1538,6 +1516,9 @@ void update_status(AppState* state) {
           ? (state->language == UiLanguage::korean
               ? L"Windows 출력은 앱의 오디오로 재생됩니다. 중복 캡처를 피하려면 릴레이 전달은 끄고 OBS는 전용 소스를 사용하세요."
               : L"Windows output belongs to the app. Disable forwarding to avoid duplicate capture; use the dedicated OBS source.")
+          : forwarding_enabled && !broadcast_endpoint
+          ? (korean ? L"오디오 전달을 시작하려면 전달 장치를 선택하세요."
+                    : L"Select a forwarding device to start audio forwarding.")
           : relay_mode == soundfork::control::RelayMode::application
           ? relay_mode_strings(state->language).application_note
           : strings.note);
@@ -2266,6 +2247,53 @@ void begin_automatic_update_once(AppState* state,
   start_update_check(state, true, check);
 }
 
+void change_relay_mode(AppState* state, std::wstring_view executable) {
+  const auto selected = SendMessageW(
+      state->relay_mode_combo, CB_GETCURSEL, 0, 0);
+  if (selected != 0 && selected != 1) return;
+  const auto mode = selected == 1
+      ? soundfork::control::RelayMode::application
+      : soundfork::control::RelayMode::entire_screen;
+  soundfork::control::RelaySettings settings;
+  const auto previous_mode = settings.mode();
+  if (mode == previous_mode) return;
+  // Changing ownership modes stops whichever relay currently owns the
+  // shared singleton. The newly selected application mode starts only
+  // on the next ASIO initialization; entire-screen mode remains manual.
+  std::wstring stop_error;
+  if (relay_is_running() &&
+      !stop_relay(state->language, &stop_error)) {
+    MessageBoxW(state->window, stop_error.c_str(), L"SoundFork", MB_ICONERROR);
+    populate_relay_mode_combo(state);
+    return;
+  }
+  auto result = settings.save_mode(mode);
+  if (result == ERROR_SUCCESS) {
+    result = settings.apply_startup_preference(executable);
+    if (result != ERROR_SUCCESS) {
+      const auto restored = settings.save_mode(previous_mode);
+      if (restored != ERROR_SUCCESS) result = restored;
+    }
+  }
+  if (result != ERROR_SUCCESS) {
+    const auto save_error = std::wstring(startup_strings(state->language).save_failed) + std::to_wstring(result);
+    MessageBoxW(state->window, save_error.c_str(), L"SoundFork", MB_ICONERROR);
+    populate_relay_mode_combo(state);
+    return;
+  }
+  diagnostics::log().write(diagnostics::Level::info,
+      "relay_mode_changed",
+      mode == soundfork::control::RelayMode::application
+          ? "mode=application" : "mode=entire-screen");
+  if (mode == soundfork::control::RelayMode::application &&
+      soundfork::capture::relay_enabled() && selected_broadcast_endpoint(*state)) {
+    MessageBoxW(state->window, relay_mode_strings(state->language).restart_game,
+        L"SoundFork", MB_ICONINFORMATION);
+  }
+  update_status(state);
+  return;
+}
+
 LRESULT CALLBACK window_proc(
     HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
   auto* state = reinterpret_cast<AppState*>(
@@ -2528,6 +2556,7 @@ LRESULT CALLBACK window_proc(
           const auto save_error = std::wstring(startup_strings(state->language).save_failed) + std::to_wstring(result);
           MessageBoxW(window, save_error.c_str(), L"SoundFork", MB_ICONERROR);
         } else if ((!enabled_change || value != 0) &&
+            selected_broadcast_endpoint(*state) &&
             soundfork::control::RelaySettings{}.mode() == soundfork::control::RelayMode::application) {
           MessageBoxW(window, relay_mode_strings(state->language).restart_game,
               L"SoundFork", MB_ICONINFORMATION);
@@ -2536,59 +2565,7 @@ LRESULT CALLBACK window_proc(
         return 0;
       }
       if (control == kRelayModeCombo && HIWORD(wparam) == CBN_SELCHANGE) {
-        const auto selected = SendMessageW(
-            state->relay_mode_combo, CB_GETCURSEL, 0, 0);
-        const auto mode = selected == 1
-            ? soundfork::control::RelayMode::application
-            : soundfork::control::RelayMode::entire_screen;
-        soundfork::control::RelaySettings settings;
-        const auto previous_mode = settings.mode();
-        if (mode == soundfork::control::RelayMode::application) {
-          const auto* endpoint = selected_broadcast_endpoint(*state);
-          if (!endpoint) {
-            MessageBoxW(window, ui_strings(state->language).select_endpoint,
-                L"SoundFork", MB_ICONWARNING);
-            populate_relay_mode_combo(state);
-            return 0;
-          }
-          if (!save_endpoint(state, endpoint->id)) {
-            populate_relay_mode_combo(state);
-            return 0;
-          }
-        }
-        // Changing ownership modes stops whichever relay currently owns the
-        // shared singleton. The newly selected application mode starts only
-        // on the next ASIO initialization; entire-screen mode remains manual.
-        std::wstring stop_error;
-        if (relay_is_running() &&
-            !stop_relay(state->language, &stop_error)) {
-          MessageBoxW(window, stop_error.c_str(), L"SoundFork", MB_ICONERROR);
-          populate_relay_mode_combo(state);
-          return 0;
-        }
-        auto result = settings.save_mode(mode);
-        if (result == ERROR_SUCCESS) {
-          result = settings.apply_startup_preference(executable_path());
-          if (result != ERROR_SUCCESS) {
-            const auto restored = settings.save_mode(previous_mode);
-            if (restored != ERROR_SUCCESS) result = restored;
-          }
-        }
-        if (result != ERROR_SUCCESS) {
-          const auto save_error = std::wstring(startup_strings(state->language).save_failed) + std::to_wstring(result);
-          MessageBoxW(window, save_error.c_str(), L"SoundFork", MB_ICONERROR);
-          populate_relay_mode_combo(state);
-          return 0;
-        }
-        diagnostics::log().write(diagnostics::Level::info,
-            "relay_mode_changed",
-            mode == soundfork::control::RelayMode::application
-                ? "mode=application" : "mode=entire-screen");
-        if (mode == soundfork::control::RelayMode::application) {
-          MessageBoxW(window, relay_mode_strings(state->language).restart_game,
-              L"SoundFork", MB_ICONINFORMATION);
-        }
-        update_status(state);
+        change_relay_mode(state, executable_path());
         return 0;
       }
       if (control == kStartupRelay && HIWORD(wparam) == BN_CLICKED) {
