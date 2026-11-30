@@ -2525,8 +2525,8 @@ LRESULT CALLBACK window_proc(
             ? soundfork::control::RelaySettings{}.set_relay_enabled(executable_path(), value != 0)
             : soundfork::capture::save_relay_preference(L"RelayBufferFrames", value);
         if (result != ERROR_SUCCESS) {
-          const auto message = std::wstring(startup_strings(state->language).save_failed) + std::to_wstring(result);
-          MessageBoxW(window, message.c_str(), L"SoundFork", MB_ICONERROR);
+          const auto save_error = std::wstring(startup_strings(state->language).save_failed) + std::to_wstring(result);
+          MessageBoxW(window, save_error.c_str(), L"SoundFork", MB_ICONERROR);
         } else if ((!enabled_change || value != 0) &&
             soundfork::control::RelaySettings{}.mode() == soundfork::control::RelayMode::application) {
           MessageBoxW(window, relay_mode_strings(state->language).restart_game,
@@ -2575,8 +2575,8 @@ LRESULT CALLBACK window_proc(
           }
         }
         if (result != ERROR_SUCCESS) {
-          const auto message = std::wstring(startup_strings(state->language).save_failed) + std::to_wstring(result);
-          MessageBoxW(window, message.c_str(), L"SoundFork", MB_ICONERROR);
+          const auto save_error = std::wstring(startup_strings(state->language).save_failed) + std::to_wstring(result);
+          MessageBoxW(window, save_error.c_str(), L"SoundFork", MB_ICONERROR);
           populate_relay_mode_combo(state);
           return 0;
         }
