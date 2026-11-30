@@ -28,6 +28,8 @@ class RelaySettings final {
   DWORD set_startup_preference(
       std::wstring_view executable, bool enabled) const;
   DWORD apply_startup_preference(std::wstring_view executable) const;
+  DWORD set_relay_enabled(std::wstring_view executable, bool enabled) const;
+  bool should_start_at_login(std::wstring_view executable) const;
   bool startup_enabled(std::wstring_view executable) const;
   DWORD set_startup(std::wstring_view executable, bool enabled) const;
   // Uninstall only removes an exact registration for this installed executable.
@@ -36,6 +38,7 @@ class RelaySettings final {
   static DWORD make_startup_command(std::wstring_view executable, std::wstring& command);
 
  private:
+  bool startup_allowed(bool preferred) const;
   HKEY root_;
   std::wstring settings_path_;
   std::wstring run_path_;

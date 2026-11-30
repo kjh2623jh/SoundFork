@@ -121,6 +121,17 @@ bool RelaySettings::startup_preferred(std::wstring_view executable) const {
   // Migration for existing installations: preserve the current Run entry.
   return startup_enabled(executable);
 }
+bool RelaySettings::startup_allowed(bool preferred) const {
+  if (!preferred || mode() != RelayMode::entire_screen) return false;
+  DWORD enabled = 0;
+  if (read_dword(root_, settings_path_, L"RelayEnabled", &enabled) != ERROR_SUCCESS) {
+    return true;  // Same default as the relay.
+  }
+  return enabled != 0;
+}
+bool RelaySettings::should_start_at_login(std::wstring_view executable) const {
+  return startup_enabled(executable) && startup_allowed(startup_preferred(executable));
+}
 DWORD RelaySettings::set_startup_preference(
     std::wstring_view executable, bool enabled) const {
   std::wstring ignored;
@@ -130,14 +141,12 @@ DWORD RelaySettings::set_startup_preference(
   code = write_dword(
       root_, settings_path_, L"StartupPreference", enabled ? 1U : 0U);
   if (code != ERROR_SUCCESS) return code;
-  code = set_startup(
-      executable, enabled && mode() == RelayMode::entire_screen &&
-          [&] { DWORD value = 1; (void)read_dword(root_, settings_path_, L"RelayEnabled", &value); return value != 0; }());
+  code = set_startup(executable, startup_allowed(enabled));
   if (code != ERROR_SUCCESS) {
-    (void)write_dword(
+    // A failed Run write/delete leaves the previous entry in place.
+    const auto restored = write_dword(
         root_, settings_path_, L"StartupPreference", previous ? 1U : 0U);
-    (void)set_startup(
-        executable, previous && mode() == RelayMode::entire_screen);
+    if (restored != ERROR_SUCCESS) return restored;
   }
   return code;
 }
@@ -149,9 +158,17 @@ DWORD RelaySettings::apply_startup_preference(
   const auto saved = write_dword(
       root_, settings_path_, L"StartupPreference", preferred ? 1U : 0U);
   if (saved != ERROR_SUCCESS) return saved;
-  return set_startup(
-      executable, preferred && mode() == RelayMode::entire_screen &&
-          [&] { DWORD value = 1; (void)read_dword(root_, settings_path_, L"RelayEnabled", &value); return value != 0; }());
+  return set_startup(executable, startup_allowed(preferred));
+}
+DWORD RelaySettings::set_relay_enabled(std::wstring_view executable, bool enabled) const {
+  DWORD previous = 0;
+  if (read_dword(root_, settings_path_, L"RelayEnabled", &previous) != ERROR_SUCCESS) previous = 1;
+  const auto saved = write_dword(root_, settings_path_, L"RelayEnabled", enabled ? 1U : 0U);
+  if (saved != ERROR_SUCCESS) return saved;
+  const auto applied = apply_startup_preference(executable);
+  if (applied == ERROR_SUCCESS) return ERROR_SUCCESS;
+  const auto restored = write_dword(root_, settings_path_, L"RelayEnabled", previous);
+  return restored == ERROR_SUCCESS ? applied : restored;
 }
 DWORD RelaySettings::make_startup_command(std::wstring_view executable, std::wstring& command) {
   command.clear();

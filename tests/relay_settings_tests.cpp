@@ -142,6 +142,7 @@ void test_settings() {
   require(reopened.startup_enabled(exe), "enable did not persist");
   require(reopened.startup_preferred(exe), "existing startup was not migrated as preference");
   require(settings.save_mode(RelayMode::application) == ERROR_SUCCESS, "application mode re-save failed");
+  require(!settings.should_start_at_login(exe), "stale Run entry started relay in application mode");
   require(settings.apply_startup_preference(exe) == ERROR_SUCCESS, "application preference apply failed");
   require(!settings.startup_enabled(exe) && settings.startup_preferred(exe),
           "application mode forgot or activated preference");
@@ -149,6 +150,14 @@ void test_settings() {
   require(settings.apply_startup_preference(exe) == ERROR_SUCCESS, "screen preference restore failed");
   require(settings.startup_enabled(exe) && settings.startup_preferred(exe),
           "screen mode did not restore preferred startup");
+  require(settings.should_start_at_login(exe), "eligible registration did not start at login");
+  require(settings.set_relay_enabled(exe, false) == ERROR_SUCCESS &&
+          settings.startup_preferred(exe) && !settings.startup_enabled(exe),
+          "disabling forwarding forgot startup preference or left Run active");
+  require(settings.set_startup(exe, true) == ERROR_SUCCESS && !settings.should_start_at_login(exe),
+          "stale Run entry started disabled forwarding");
+  require(settings.set_relay_enabled(exe, true) == ERROR_SUCCESS && settings.should_start_at_login(exe),
+          "re-enabling forwarding did not restore startup");
   require(settings.set_startup_preference(exe, false) == ERROR_SUCCESS,
           "preference disable failed");
   require(!settings.startup_enabled(exe) && !settings.startup_preferred(exe),
@@ -220,6 +229,19 @@ void test_access_denied() {
   require(settings.set_startup(L"C:\\test\\soundfork_control.exe", true) == ERROR_ACCESS_DENIED,
           "startup registration access failure was hidden");
   require(!settings.startup_enabled(L"C:\\test\\soundfork_control.exe"), "failed registration enabled startup");
+  const std::wstring exe = L"C:\\test\\soundfork_control.exe";
+  require(settings.set_startup_preference(exe, true) == ERROR_ACCESS_DENIED &&
+          !settings.startup_preferred(exe), "failed registration did not restore startup preference");
+  require(settings.set_relay_enabled(exe, false) == ERROR_SUCCESS, "could not disable forwarding");
+  require(settings.set_startup_preference(exe, true) == ERROR_SUCCESS, "could not save suspended startup preference");
+  require(settings.set_relay_enabled(exe, true) == ERROR_ACCESS_DENIED &&
+          settings.startup_preferred(exe) && !settings.should_start_at_login(exe),
+          "failed forwarding enable lost preference or became active");
+  DWORD relay_enabled = 1;
+  DWORD size = sizeof(relay_enabled);
+  require(RegGetValueW(fixture.root, L"Settings", L"RelayEnabled", RRF_RT_REG_DWORD,
+          nullptr, &relay_enabled, &size) == ERROR_SUCCESS && relay_enabled == 0,
+          "failed Run registration did not restore forwarding setting");
 }
 
 DWORD child_probe(const std::wstring& name) {

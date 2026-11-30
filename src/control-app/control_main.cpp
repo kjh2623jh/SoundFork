@@ -1176,9 +1176,7 @@ void poll_relay_process(AppState* state) {
 }
 
 void start_saved_relay(AppState* state) {
-  if (soundfork::control::RelaySettings{}.mode() !=
-      soundfork::control::RelayMode::entire_screen) return;
-  if (!soundfork::control::RelaySettings{}.startup_enabled(executable_path())) return;
+  if (!soundfork::control::RelaySettings{}.should_start_at_login(executable_path())) return;
   if (state->relay_process) return;
   state->relay_started_at_login = true;
   const auto& text = startup_strings(state->language);
@@ -2523,15 +2521,12 @@ LRESULT CALLBACK window_proc(
           update_status(state);
           return 0;
         }
-        const auto result = soundfork::capture::save_relay_preference(
-            enabled_change ? L"RelayEnabled" : L"RelayBufferFrames", value);
-        if (enabled_change && result == ERROR_SUCCESS) {
-          (void)soundfork::control::RelaySettings{}.apply_startup_preference(executable_path());
-        }
+        const auto result = enabled_change
+            ? soundfork::control::RelaySettings{}.set_relay_enabled(executable_path(), value != 0)
+            : soundfork::capture::save_relay_preference(L"RelayBufferFrames", value);
         if (result != ERROR_SUCCESS) {
-          MessageBoxW(window, state->language == UiLanguage::korean
-              ? L"설정을 저장하지 못했습니다." : L"Could not save the setting.",
-              L"SoundFork", MB_ICONERROR);
+          const auto message = std::wstring(startup_strings(state->language).save_failed) + std::to_wstring(result);
+          MessageBoxW(window, message.c_str(), L"SoundFork", MB_ICONERROR);
         } else if ((!enabled_change || value != 0) &&
             soundfork::control::RelaySettings{}.mode() == soundfork::control::RelayMode::application) {
           MessageBoxW(window, relay_mode_strings(state->language).restart_game,
@@ -2574,15 +2569,14 @@ LRESULT CALLBACK window_proc(
         auto result = settings.save_mode(mode);
         if (result == ERROR_SUCCESS) {
           result = settings.apply_startup_preference(executable_path());
+          if (result != ERROR_SUCCESS) {
+            const auto restored = settings.save_mode(previous_mode);
+            if (restored != ERROR_SUCCESS) result = restored;
+          }
         }
         if (result != ERROR_SUCCESS) {
-          (void)settings.save_mode(previous_mode);
-          (void)settings.apply_startup_preference(executable_path());
-          MessageBoxW(window,
-              state->language == UiLanguage::korean
-                  ? L"공유 방식을 저장하지 못했습니다."
-                  : L"Could not save the sharing mode.",
-              L"SoundFork", MB_ICONERROR);
+          const auto message = std::wstring(startup_strings(state->language).save_failed) + std::to_wstring(result);
+          MessageBoxW(window, message.c_str(), L"SoundFork", MB_ICONERROR);
           populate_relay_mode_combo(state);
           return 0;
         }
@@ -3007,7 +3001,7 @@ int WINAPI wWinMain(
   }
 
   // Run registration is the preference: no second bool can become inconsistent.
-  if (startup_launch && !soundfork::control::RelaySettings{}.startup_enabled(executable_path())) return 0;
+  if (startup_launch && !soundfork::control::RelaySettings{}.should_start_at_login(executable_path())) return 0;
 
   const HRESULT com_result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   if (FAILED(com_result)) {
