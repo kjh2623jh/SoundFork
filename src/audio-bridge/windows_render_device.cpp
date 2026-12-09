@@ -37,6 +37,8 @@ class SessionEvents final : public Microsoft::WRL::RuntimeClass<
 };
 class WasapiDevice final : public IWindowsRenderDevice {
  public:
+  explicit WasapiDevice(bool exclusive) : exclusive_(exclusive) {}
+
   HRESULT open(const std::wstring& endpoint, HANDLE event) override {
     close();
     frames_ = 0; latency_ = 0; period_ = 0; target_ = 0; frequency_ = 0;
@@ -55,10 +57,10 @@ class WasapiDevice final : public IWindowsRenderDevice {
     format.SubFormat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
     WAVEFORMATEX* mix = nullptr;
     ComPtr<IAudioClient> inspection;
-    if(SUCCEEDED(result)) result = device->Activate(__uuidof(IAudioClient), CLSCTX_INPROC_SERVER,
+    if(SUCCEEDED(result) && !exclusive_) result = device->Activate(__uuidof(IAudioClient), CLSCTX_INPROC_SERVER,
         nullptr, reinterpret_cast<void**>(inspection.GetAddressOf()));
-    if(SUCCEEDED(result)) result = inspection->GetMixFormat(&mix);
-    if(SUCCEEDED(result)) {
+    if(SUCCEEDED(result) && inspection) result = inspection->GetMixFormat(&mix);
+    if(SUCCEEDED(result) && mix) {
       const bool floating = mix->wFormatTag == WAVE_FORMAT_IEEE_FLOAT ||
           (mix->wFormatTag == WAVE_FORMAT_EXTENSIBLE && mix->cbSize >= 22 &&
            IsEqualGUID(reinterpret_cast<WAVEFORMATEXTENSIBLE*>(mix)->SubFormat, KSDATAFORMAT_SUBTYPE_IEEE_FLOAT));
@@ -76,7 +78,10 @@ class WasapiDevice final : public IWindowsRenderDevice {
     inspection.Reset();
     converting_ = native_rate_ != 48000;
     if(SUCCEEDED(result) && converting_ && !resampler_.prepare(native_rate_)) result = E_INVALIDARG;
-    if (SUCCEEDED(result)) {
+    if (SUCCEEDED(result) && exclusive_) {
+      format.SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
+      result = initialize_exclusive(device.Get(), &format.Format);
+    } else if (SUCCEEDED(result)) {
       ComPtr<IAudioClient3> client3;
       result = initialize_shared_render(
           [&](UINT32* fundamental, UINT32* minimum, UINT32* maximum) {
@@ -108,10 +113,11 @@ class WasapiDevice final : public IWindowsRenderDevice {
     if (SUCCEEDED(result)) result = client_->SetEventHandle(event);
     if (SUCCEEDED(result)) result = client_->GetBufferSize(&frames_);
     if(SUCCEEDED(result) && (frames_ == 0 || frames_ > 96000)) result = E_FAIL;
-    target_ = shared_queue_target(frames_, period_);
+    if (exclusive_) period_ = frames_;
+    target_ = exclusive_ ? frames_ : shared_queue_target(frames_, period_);
     if(SUCCEEDED(result)) {
       source_capacity_ = static_cast<UINT32>((static_cast<UINT64>(frames_) * 48000 + native_rate_ - 1) / native_rate_) + 2;
-      if(converting_) staging_.assign(static_cast<std::size_t>(source_capacity_) * 2, 0.0F);
+      if(converting_ || exclusive_) staging_.assign(static_cast<std::size_t>(source_capacity_) * 2, 0.0F);
     }
     if (SUCCEEDED(result)) result = client_->GetService(IID_PPV_ARGS(&render_));
     if (SUCCEEDED(result)) result = client_->GetService(IID_PPV_ARGS(&clock_));
@@ -145,6 +151,11 @@ class WasapiDevice final : public IWindowsRenderDevice {
   HRESULT reset() noexcept override { resampler_.reset(); return client_->Reset(); }
   HRESULT acquire(UINT32* frames, float** data) noexcept override {
     if(notifications_ && FAILED(notifications_->fault.load())) return notifications_->fault.load();
+    if (exclusive_) {
+      *frames = frames_;
+      *data = staging_.data();
+      return S_OK;
+    }
     UINT32 padding = 0;
     HRESULT result = client_->GetCurrentPadding(&padding);
     if (FAILED(result)) return result;
@@ -160,6 +171,16 @@ class WasapiDevice final : public IWindowsRenderDevice {
     return *frames == 0 ? S_OK : render_->GetBuffer(*frames, reinterpret_cast<BYTE**>(data));
   }
   HRESULT release(UINT32 frames) noexcept override {
+    if (exclusive_) {
+      if (frames != frames_) return E_INVALIDARG;
+      BYTE* buffer = nullptr;
+      const auto result = render_->GetBuffer(frames, &buffer);
+      if (FAILED(result)) return result;
+      auto* pcm = reinterpret_cast<std::int32_t*>(buffer);
+      for (std::size_t sample = 0; sample < static_cast<std::size_t>(frames) * 2; ++sample)
+        pcm[sample] = static_cast<std::int32_t>(static_cast<double>(staging_[sample]) * 2147483647.0);
+      return render_->ReleaseBuffer(frames, 0);
+    }
     if(converting_) {
       if(frames != resampler_.input_frames(pending_output_)) return E_INVALIDARG;
       return commit_conversion();
@@ -177,6 +198,30 @@ class WasapiDevice final : public IWindowsRenderDevice {
     return result;
   }
  private:
+  HRESULT initialize_exclusive(IMMDevice* device, const WAVEFORMATEX* format) {
+    const auto activate = [&] {
+      return device->Activate(__uuidof(IAudioClient), CLSCTX_INPROC_SERVER,
+          nullptr, reinterpret_cast<void**>(client_.ReleaseAndGetAddressOf()));
+    };
+    auto result = activate();
+    if (SUCCEEDED(result)) result = client_->IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, format, nullptr);
+    REFERENCE_TIME minimum = 0;
+    if (SUCCEEDED(result)) result = client_->GetDevicePeriod(nullptr, &minimum);
+    if (FAILED(result)) return result;
+    const auto initialize = [&] {
+      return client_->Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+          minimum, minimum, format, nullptr);
+    };
+    result = initialize();
+    if (result != AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED) return result;
+    UINT32 aligned_frames = 0;
+    result = client_->GetBufferSize(&aligned_frames);
+    if (FAILED(result)) return result;
+    minimum = (10000000LL * aligned_frames + format->nSamplesPerSec / 2) / format->nSamplesPerSec;
+    result = activate();
+    return SUCCEEDED(result) ? initialize() : result;
+  }
+
   HRESULT commit_conversion() noexcept {
     BYTE* data = nullptr;
     auto result = render_->GetBuffer(pending_output_, &data);
@@ -195,12 +240,13 @@ class WasapiDevice final : public IWindowsRenderDevice {
   HRESULT low_latency_result_ = S_FALSE;
   UINT64 frequency_ = 0;
   UINT32 native_rate_ = 48000, source_capacity_ = 0, pending_output_ = 0;
+  const bool exclusive_;
   bool converting_ = false;
   WindowsResampler resampler_;
   std::vector<float> staging_;
 };
 }
-std::unique_ptr<IWindowsRenderDevice> make_windows_render_device() {
-  return std::make_unique<WasapiDevice>();
+std::unique_ptr<IWindowsRenderDevice> make_windows_render_device(bool exclusive) {
+  return std::make_unique<WasapiDevice>(exclusive);
 }
 } // namespace soundfork

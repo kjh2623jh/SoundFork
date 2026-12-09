@@ -22,10 +22,15 @@
 namespace {
 class WindowsFactory final : public soundfork::IBackendFactory {
  public:
-  explicit WindowsFactory(std::wstring endpoint) : endpoint_(std::move(endpoint)) {}
+  WindowsFactory(std::wstring endpoint, bool exclusive)
+      : endpoint_(std::move(endpoint)), exclusive_(exclusive) {}
   soundfork::WindowsAudioDriver* backend = nullptr; // Owned by the proxy, valid during its lifecycle.
   HRESULT create(IASIO** driver) noexcept override {
-    try { backend = new soundfork::WindowsAudioDriver(endpoint_); *driver = backend; return S_OK; }
+    try {
+      backend = new soundfork::WindowsAudioDriver(endpoint_, soundfork::make_windows_render_device(exclusive_));
+      *driver = backend;
+      return S_OK;
+    }
     catch(...) { *driver = nullptr; return E_OUTOFMEMORY; }
   }
   HRESULT create_with_mode(IASIO** driver, bool* windows) noexcept override {
@@ -34,6 +39,7 @@ class WindowsFactory final : public soundfork::IBackendFactory {
   }
  private:
   std::wstring endpoint_;
+  bool exclusive_;
 };
 
 enum class TestSignal {
@@ -275,6 +281,7 @@ void print_usage() {
          L"[--signal silence|sine|sine-left|sine-right] [--gain-db -40]\n"
       << L"  soundfork_host --proxy-backend <name> [same options]\n";
   std::wcout << L"  soundfork_host --windows-endpoint <device-id|@default> [same options; no registry changes]\n";
+  std::wcout << L"    Add --exclusive for experimental 48 kHz stereo PCM32 WASAPI playback.\n";
 }
 
 const wchar_t* sample_type_name(ASIOSampleType type) {
@@ -317,6 +324,7 @@ int wmain(int argc, wchar_t** argv) {
   std::wstring driver_name;
   std::wstring windows_endpoint;
   bool use_proxy = false;
+  bool exclusive = false;
   double sample_rate = 48000.0;
   long buffer_size = 64;
   long duration_seconds = 0;
@@ -328,6 +336,8 @@ int wmain(int argc, wchar_t** argv) {
       driver_name = argv[++index];
     } else if (argument == L"--windows-endpoint" && index + 1 < argc) {
       windows_endpoint = argv[++index]; driver_name = L"Windows playback device"; use_proxy = true;
+    } else if (argument == L"--exclusive") {
+      exclusive = true;
     } else if (argument == L"--proxy-backend" && index + 1 < argc) {
       driver_name = argv[++index];
       use_proxy = true;
@@ -392,6 +402,11 @@ int wmain(int argc, wchar_t** argv) {
   IASIO* driver = nullptr;
   std::unique_ptr<soundfork::IBackendFactory> proxy_factory;
   HRESULT result = S_OK;
+  if (exclusive && windows_endpoint.empty()) {
+    std::wcerr << L"--exclusive requires --windows-endpoint.\n";
+    CoUninitialize();
+    return 2;
+  }
   if (!windows_endpoint.empty()) {
     if(windows_endpoint == L"@default") {
       Microsoft::WRL::ComPtr<IMMDeviceEnumerator> enumerator;
@@ -403,7 +418,7 @@ int wmain(int argc, wchar_t** argv) {
       }
       windows_endpoint = id; CoTaskMemFree(id);
     }
-    proxy_factory = std::make_unique<WindowsFactory>(windows_endpoint);
+    proxy_factory = std::make_unique<WindowsFactory>(windows_endpoint, exclusive);
     driver = new (std::nothrow) soundfork::ProxyDriver(*proxy_factory);
     if(!driver) result = E_OUTOFMEMORY;
   } else if (use_proxy) {
@@ -506,12 +521,16 @@ int wmain(int argc, wchar_t** argv) {
             driver->getLatencies(&active_input_latency, &active_output_latency);
             if (!windows_endpoint.empty()) {
               const auto info = static_cast<WindowsFactory*>(proxy_factory.get())->backend->output_info();
-              std::wcout << L"Windows output: " << (info.period ? L"low-latency shared" : L"legacy shared fallback")
-                         << L", device rate=" << info.device_rate << L" Hz, engine period=" << info.period << L" device frames, capacity=" << info.capacity
+              const auto* mode = exclusive ? L"experimental exclusive"
+                  : info.period ? L"low-latency shared" : L"legacy shared fallback";
+              std::wcout << L"Windows output: " << mode
+                         << L", device rate=" << info.device_rate << L" Hz, period=" << info.period << L" device frames, capacity=" << info.capacity
                          << L" frames, queue target=" << info.queue_target << L" frames"
-                         << L", conversion delay=" << info.conversion_delay << L" source frames (48 kHz)"
-                         << L", low-latency HRESULT=0x" << std::hex
-                         << static_cast<unsigned long>(info.low_latency_result) << std::dec << L'\n';
+                         << L", conversion delay=" << info.conversion_delay << L" source frames (48 kHz)";
+              if (!exclusive)
+                std::wcout << L", low-latency HRESULT=0x" << std::hex
+                           << static_cast<unsigned long>(info.low_latency_result) << std::dec;
+              std::wcout << L'\n';
             }
             if ((rate_result == ASE_OK || rate_result == ASE_SUCCESS) &&
                 effective_rate > 0.0) {

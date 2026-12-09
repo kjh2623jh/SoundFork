@@ -35,7 +35,7 @@ class IWindowsRenderDevice {
   virtual HRESULT release(UINT32 frames) noexcept = 0;
   virtual HRESULT position(UINT64* frames, UINT64* nanoseconds) noexcept = 0;
 };
-std::unique_ptr<IWindowsRenderDevice> make_windows_render_device();
+std::unique_ptr<IWindowsRenderDevice> make_windows_render_device(bool exclusive = false);
 
 class WindowsAudioDriver final : public IASIO {
  public:
