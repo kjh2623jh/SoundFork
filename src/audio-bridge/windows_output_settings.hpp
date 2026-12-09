@@ -2,9 +2,13 @@
 #include <windows.h>
 #include <array>
 #include <string>
+#include <string_view>
 namespace soundfork {
-inline HRESULT read_windows_output(std::wstring* endpoint) {
+inline constexpr std::wstring_view kWindowsExclusiveEndpointPrefix = L"exclusive:";
+
+inline HRESULT read_windows_output(std::wstring* endpoint, bool* exclusive = nullptr) {
   endpoint->clear();
+  if (exclusive) *exclusive = false;
   HKEY key = nullptr;
   auto result = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\SoundFork\\Output", 0,
       KEY_QUERY_VALUE | KEY_WOW64_64KEY, &key);
@@ -16,7 +20,15 @@ inline HRESULT read_windows_output(std::wstring* endpoint) {
   if(result == ERROR_FILE_NOT_FOUND) return S_FALSE;
   if(result != ERROR_SUCCESS) return HRESULT_FROM_WIN32(result);
   if(text[0] == L'\0') return S_FALSE;
-  *endpoint = text.data(); return S_OK;
+  const std::wstring_view stored(text.data());
+  if (stored.starts_with(kWindowsExclusiveEndpointPrefix)) {
+    *endpoint = stored.substr(kWindowsExclusiveEndpointPrefix.size());
+    if (endpoint->empty()) return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+    if (exclusive) *exclusive = true;
+  } else {
+    *endpoint = stored;
+  }
+  return S_OK;
 }
 inline DWORD save_windows_output(const std::wstring& endpoint) noexcept {
   if(endpoint.size() > 1024 || endpoint.find(L'\0') != std::wstring::npos) return ERROR_INVALID_DATA;

@@ -66,9 +66,14 @@ HRESULT RegistryBackendFactory::create_with_mode(IASIO** driver, bool* windows) 
 
   try {
     std::wstring endpoint;
-    const auto selected = read_windows_output(&endpoint);
+    bool exclusive = false;
+    const auto selected = read_windows_output(&endpoint, &exclusive);
     if(FAILED(selected)) return selected;
-    if(selected == S_OK) { *driver = new WindowsAudioDriver(std::move(endpoint)); *windows = true; return S_OK; }
+    if (selected == S_OK) {
+      *driver = new WindowsAudioDriver(std::move(endpoint), make_windows_render_device(exclusive));
+      *windows = true;
+      return S_OK;
+    }
   } catch (...) { return E_OUTOFMEMORY; }
 
   CLSID backend_clsid{};

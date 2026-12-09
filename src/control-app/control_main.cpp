@@ -541,7 +541,9 @@ RegistrationStatus query_registration() {
                             INVALID_FILE_ATTRIBUTES;
   }
   std::wstring endpoint;
-  if(soundfork::read_windows_output(&endpoint) == S_OK) status.backend_clsid = L"wasapi:" + endpoint;
+  bool exclusive = false;
+  if (soundfork::read_windows_output(&endpoint, &exclusive) == S_OK)
+    status.backend_clsid = exclusive ? L"wasapi:exclusive:" + endpoint : L"wasapi:" + endpoint;
   return status;
 }
 
@@ -776,8 +778,9 @@ bool set_backend(
     if(FAILED(com) && com != RPC_E_CHANGED_MODE) { *error = L"Could not initialize Windows audio."; return false; }
     struct ComScope { bool active; ~ComScope() { if(active) CoUninitialize(); } } scope{SUCCEEDED(com)};
     std::wstring endpoint_id;
+    bool exclusive = false;
     if(requested_clsid == L"windows") {
-      (void)soundfork::read_windows_output(&endpoint_id);
+      (void)soundfork::read_windows_output(&endpoint_id, &exclusive);
       if(endpoint_id.empty()) {
       ComPtr<IMMDeviceEnumerator> enumerator;
       ComPtr<IMMDevice> endpoint;
@@ -787,12 +790,17 @@ bool set_backend(
         endpoint_id = L"unconfigured";
       } else { endpoint_id = id; CoTaskMemFree(id); }
       }
-    } else endpoint_id = requested_clsid.substr(7);
+    } else {
+      const auto output = requested_clsid.substr(7);
+      exclusive = output.starts_with(soundfork::kWindowsExclusiveEndpointPrefix);
+      endpoint_id = exclusive ? output.substr(soundfork::kWindowsExclusiveEndpointPrefix.size()) : output;
+    }
     const auto devices = enumerate_endpoints();
     if(requested_clsid != L"windows" && std::none_of(devices.begin(), devices.end(), [&](const auto& item) { return item.id == endpoint_id; })) {
       *error = L"The selected Windows playback device is unavailable."; return false;
     }
     if(!invoke_x86_registration(true, L"{00000000-0000-0000-0000-000000000001}", error)) return false;
+    if (exclusive) endpoint_id.insert(0, soundfork::kWindowsExclusiveEndpointPrefix);
     if(soundfork::save_windows_output(endpoint_id) != ERROR_SUCCESS) {
       *error = L"Could not save the Windows playback device."; return false;
     }
@@ -1050,8 +1058,12 @@ void populate_backend_combo(AppState* state, bool preserve_selection = false) {
     selected_clsid = state->drivers[static_cast<std::size_t>(previous)].clsid;
   state->drivers = enumerate_asio_drivers();
   for(auto& driver : state->drivers) driver.name = L"ASIO — " + driver.name;
-  for(const auto& endpoint : enumerate_endpoints())
+  for (const auto& endpoint : enumerate_endpoints()) {
     state->drivers.push_back({playback_endpoint_name(endpoint, state->language), L"wasapi:" + endpoint.id});
+    const auto* label = state->language == UiLanguage::korean
+        ? L"Windows 독점(실험) — " : L"Windows Exclusive (test) — ";
+    state->drivers.push_back({label + endpoint.name, L"wasapi:exclusive:" + endpoint.id});
+  }
   SendMessageW(state->backend_combo, CB_RESETCONTENT, 0, 0);
   int selected_index = -1;
   for (std::size_t index = 0; index < state->drivers.size(); ++index) {
@@ -1911,6 +1923,9 @@ void update_panel_status(AppState* state, const RegistrationStatus& registration
   } else
     stream_text += ko ? L"\r\n게임·DAW에서 SoundFork ASIO를 선택하세요."
                       : L"\r\nSelect SoundFork ASIO in your game or DAW.";
+  if (registration.backend_clsid.starts_with(L"wasapi:exclusive:"))
+    stream_text += ko ? L"\r\n독점 재생 중에는 같은 장치의 다른 소리가 재생되지 않습니다."
+                      : L"\r\nExclusive audio blocks other sound on the same device.";
   SetWindowTextW(p.playback_note, stream_text.c_str());
   SetWindowTextW(p.information_group, ko ? L"연결 정보" : L"Connection information");
   SendMessageW(p.information, LVM_DELETEALLITEMS, 0, 0);
