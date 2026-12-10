@@ -77,6 +77,7 @@ constexpr int kToggleRelay = 1004;
 constexpr int kRefresh = 1005;
 constexpr int kStatus = 1006;
 constexpr int kGetVbCable = 1007;
+constexpr int kExclusivePlayback = 1008;
 constexpr int kLanguageEnglish = 2001;
 constexpr int kLanguageKorean = 2002;
 constexpr int kStartupRelay = 2003;
@@ -191,6 +192,7 @@ struct AppState {
   HWND relay_buffer = nullptr;
   std::optional<RelayBufferDisplay> relay_buffer_display;
   HWND output_group = nullptr;
+  HWND exclusive_playback = nullptr;
   HWND forwarding_group = nullptr;
   HWND buffer_label = nullptr;
   HWND diagnostic_window = nullptr;
@@ -1050,19 +1052,41 @@ std::wstring playback_endpoint_name(const Endpoint& endpoint, UiLanguage languag
   return name;
 }
 
+std::wstring_view selected_playback_backend(const AppState& state) {
+  const auto index = SendMessageW(state.backend_combo, CB_GETCURSEL, 0, 0);
+  if (index < 0 || static_cast<std::size_t>(index) >= state.drivers.size()) return {};
+  return state.drivers[static_cast<std::size_t>(index)].clsid;
+}
+
+void update_exclusive_checkbox(AppState* state, std::wstring_view saved) {
+  const auto selected = selected_playback_backend(*state);
+  const bool windows_output = selected.starts_with(L"wasapi:");
+  const bool exclusive = windows_output && saved.starts_with(L"wasapi:exclusive:") &&
+      equals_ignore_case(selected.substr(7), saved.substr(7 + soundfork::kWindowsExclusiveEndpointPrefix.size()));
+  EnableWindow(state->exclusive_playback, windows_output);
+  SendMessageW(state->exclusive_playback, BM_SETCHECK, exclusive ? BST_CHECKED : BST_UNCHECKED, 0);
+}
+
+std::wstring playback_request(const AppState& state) {
+  std::wstring request{selected_playback_backend(state)};
+  if (request.starts_with(L"wasapi:") &&
+      SendMessageW(state.exclusive_playback, BM_GETCHECK, 0, 0) == BST_CHECKED) {
+    request.insert(7, soundfork::kWindowsExclusiveEndpointPrefix);
+  }
+  return request;
+}
+
 void populate_backend_combo(AppState* state, bool preserve_selection = false) {
   const RegistrationStatus registration = query_registration();
-  auto selected_clsid = registration.backend_clsid;
-  const auto previous = SendMessageW(state->backend_combo, CB_GETCURSEL, 0, 0);
-  if (preserve_selection && previous >= 0 && static_cast<std::size_t>(previous) < state->drivers.size())
-    selected_clsid = state->drivers[static_cast<std::size_t>(previous)].clsid;
+  auto requested = preserve_selection ? playback_request(*state) : std::wstring{};
+  if (requested.empty()) requested = registration.backend_clsid;
+  auto selected_clsid = requested;
+  if (selected_clsid.starts_with(L"wasapi:exclusive:"))
+    selected_clsid.erase(7, soundfork::kWindowsExclusiveEndpointPrefix.size());
   state->drivers = enumerate_asio_drivers();
   for(auto& driver : state->drivers) driver.name = L"ASIO — " + driver.name;
   for (const auto& endpoint : enumerate_endpoints()) {
     state->drivers.push_back({playback_endpoint_name(endpoint, state->language), L"wasapi:" + endpoint.id});
-    const auto* label = state->language == UiLanguage::korean
-        ? L"Windows 독점(실험) — " : L"Windows Exclusive (test) — ";
-    state->drivers.push_back({label + endpoint.name, L"wasapi:exclusive:" + endpoint.id});
   }
   SendMessageW(state->backend_combo, CB_RESETCONTENT, 0, 0);
   int selected_index = -1;
@@ -1080,6 +1104,7 @@ void populate_backend_combo(AppState* state, bool preserve_selection = false) {
   if (selected_index >= 0) {
     SendMessageW(state->backend_combo, CB_SETCURSEL, selected_index, 0);
   }
+  update_exclusive_checkbox(state, requested);
 }
 
 std::wstring read_saved_endpoint() {
@@ -1739,12 +1764,13 @@ void layout_controls(AppState* state, int) {
   const auto move = [page_offset](HWND h, int x, int y, int w, int height) {
     MoveWindow(h, x, y + page_offset, w, height, TRUE);
   };
-  move(state->output_group, 12, 12, width - 24, 82);
+  move(state->output_group, 12, 12, width - 24, 104);
   move(state->backend_combo, 26, 42, width - 146, 200);
   move(state->apply_button, width - 108, 41, 82, 26);
-  move(p.playback_info, 12, 108, width - 24, 110);
-  move(p.playback_note, 26, 132, width - 52, 72);
-  move(state->refresh_button, 26, 234, 130, 26);
+  move(state->exclusive_playback, 26, 76, width - 52, 24);
+  move(p.playback_info, 12, 130, width - 24, 110);
+  move(p.playback_note, 26, 154, width - 52, 72);
+  move(state->refresh_button, 26, 254, 130, 26);
   const bool show_vb_cable_help = !has_vb_cable(*state);
   const int vb_cable_row = show_vb_cable_help ? 42 : 0;
   move(state->forwarding_group, 12, 12, width - 24, 196 + vb_cable_row);
@@ -1858,6 +1884,7 @@ void translate_panel(AppState* state) {
   SetWindowTextW(p.custom, ko ? L"변경…" : L"Edit…");
   SetWindowTextW(p.playback_info, ko ? L"ASIO 연결 상태" : L"ASIO stream status");
   SetWindowTextW(state->output_group, ko ? L"재생 출력" : L"Playback output");
+  SetWindowTextW(state->exclusive_playback, ko ? L"독점 모드 (실험)" : L"Exclusive mode (experimental)");
   SetWindowTextW(p.buffer_group, ko ? L"방송 오디오 설정" : L"Broadcast audio settings");
   SetWindowTextW(p.buffer_note,
                  ko ? L"버퍼 시간은 방송용 여유량이며 실측 지연이 아닙니다.\r\n\r\n채널 변경은 "
@@ -1975,6 +2002,7 @@ bool create_controls(AppState* state) {
   };
   state->output_group = group(L"");
   state->backend_combo = combo(kBackendCombo);
+  state->exclusive_playback = button(kExclusivePlayback, BS_AUTOCHECKBOX);
   state->apply_button = button(kApplyBackend);
   state->forwarding_group = group(L"");
   state->relay_enabled = button(kRelayEnabled, BS_AUTOCHECKBOX);
@@ -2058,7 +2086,7 @@ bool create_controls(AppState* state) {
   p.pages[5] = {p.information_group, p.information, p.diagnostic_button, p.logs_button};
   p.pages[6] = {p.program_group, p.program_name, p.program,       p.support_group,
                 p.update_button, p.bug_button,   p.project_button};
-  p.pages[0] = {state->output_group,   state->backend_combo, state->apply_button,
+  p.pages[0] = {state->output_group,   state->backend_combo, state->apply_button, state->exclusive_playback,
                 state->refresh_button, p.playback_info,      p.playback_note};
   p.pages[1] = {state->forwarding_group, state->relay_mode_label,
                 state->relay_mode_combo, state->relay_enabled,
@@ -2700,17 +2728,18 @@ LRESULT CALLBACK window_proc(
             MB_ICONINFORMATION | MB_OK);
         return 0;
       }
+      if (control == kBackendCombo && HIWORD(wparam) == CBN_SELCHANGE) {
+        update_exclusive_checkbox(state, query_registration().backend_clsid);
+        return 0;
+      }
       if (control == kApplyBackend && HIWORD(wparam) == BN_CLICKED) {
-        const LRESULT selected =
-            SendMessageW(state->backend_combo, CB_GETCURSEL, 0, 0);
-        if (selected < 0 ||
-            static_cast<std::size_t>(selected) >= state->drivers.size()) {
+        const auto requested = playback_request(*state);
+        if (requested.empty()) {
           MessageBoxW(
               window, strings.select_backend, L"SoundFork", MB_ICONWARNING);
           return 0;
         }
-        if (elevate_set_backend(
-                window, state->drivers[static_cast<std::size_t>(selected)].clsid)) {
+        if (elevate_set_backend(window, requested)) {
           populate_backend_combo(state);
           update_status(state);
           MessageBoxW(

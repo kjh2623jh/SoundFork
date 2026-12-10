@@ -224,6 +224,26 @@ int wmain(int argc, wchar_t** argv) {
     }
     rebuild_menu(&state);
     populate_backend_combo(&state);
+    {
+      const HWND combo = state.backend_combo;
+      SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+      state.drivers = {{L"Vendor ASIO", L"vendor"}, {L"Windows device", L"wasapi:fixture"}};
+      for (const auto& driver : state.drivers)
+        SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(driver.name.c_str()));
+      SendMessageW(combo, CB_SETCURSEL, 1, 0);
+      update_exclusive_checkbox(&state, L"wasapi:exclusive:other");
+      require_ui(IsWindowEnabled(state.exclusive_playback) &&
+          playback_request(state) == L"wasapi:fixture", "another device inherited exclusive mode");
+      update_exclusive_checkbox(&state, L"wasapi:exclusive:fixture");
+      require_ui(playback_request(state) == L"wasapi:exclusive:fixture", "saved exclusive mode not restored");
+      SendMessageW(state.exclusive_playback, BM_SETCHECK, BST_UNCHECKED, 0);
+      require_ui(playback_request(state) == L"wasapi:fixture", "unchecking exclusive mode did not request shared output");
+      SendMessageW(combo, CB_SETCURSEL, 0, 0);
+      update_exclusive_checkbox(&state, L"wasapi:exclusive:fixture");
+      require_ui(!IsWindowEnabled(state.exclusive_playback) &&
+          playback_request(state) == L"vendor", "vendor ASIO allowed exclusive mode");
+      populate_backend_combo(&state);
+    }
     populate_endpoint_combo(&state);
     populate_relay_mode_combo(&state);
     update_status(&state);
