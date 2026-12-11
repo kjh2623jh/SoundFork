@@ -275,9 +275,10 @@ bool obs_is_running() noexcept {
     if (_wcsicmp(entry.szExeFile, L"obs64.exe") == 0 || _wcsicmp(entry.szExeFile, L"obs32.exe") == 0) return true;
   } while (Process32NextW(snapshot.value, &entry));
   if (GetLastError() != ERROR_NO_MORE_FILES) return true;
-  // Keep the legacy lease check: an old libobs host must not have its DLL
-  // replaced either, even when its executable is not named obs64.exe.
-  for (const auto* name : {L"Local\\SoundFork.CaptureHub.v1.OBSClient", L"Local\\SoundFork.CaptureHub.v2.OBSClient"}) {
+  // Cover current and legacy libobs hosts whose executable is not named obs64.exe.
+  for (const auto* name : {L"Local\\SoundFork.CaptureHub.v1.OBSClient",
+                           L"Local\\SoundFork.CaptureHub.v2.OBSClient",
+                           L"Local\\SoundFork.CaptureHub.v3.OBSClient"}) {
     HANDLE lease = OpenEventW(SYNCHRONIZE, FALSE, name);
     if (lease != nullptr) { CloseHandle(lease); return true; }
     if (GetLastError() == ERROR_ACCESS_DENIED) return true;

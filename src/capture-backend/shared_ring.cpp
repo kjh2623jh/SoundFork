@@ -1,6 +1,7 @@
 #include "capture-backend/shared_ring.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <emmintrin.h>
 #include <string>
@@ -43,10 +44,25 @@ LONG64 observe64(const volatile LONG64* value) noexcept {
   // MOVQ reads one aligned 64-bit value even in x86, without attempting a write
   // to the observer's read-only mapping. Writers still use Interlocked APIs.
   LONG64 snapshot = 0;
+  std::atomic_signal_fence(std::memory_order_seq_cst);
   const auto packed = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(
       const_cast<const LONG64*>(value)));
   _mm_storel_epi64(reinterpret_cast<__m128i*>(&snapshot), packed);
+  std::atomic_signal_fence(std::memory_order_seq_cst);
   return snapshot;
+}
+
+StreamStats snapshot_stats(const SharedHeader* shared) noexcept {
+  const LONG64 generation = observe64(&shared->generation);
+  const LONG64 base = observe64(&shared->sequence_base);
+  const LONG64 read = observe64(&shared->read_sequence);
+  const LONG64 write = observe64(&shared->write_sequence);
+  const LONG64 dropped = observe64(&shared->dropped_blocks);
+  if ((generation & 1) != 0 || generation != observe64(&shared->generation) ||
+      base < 0 || read < base || write < read || dropped < 0) return {};
+  return {static_cast<std::uint64_t>(write - base),
+          static_cast<std::uint64_t>(read - base),
+          static_cast<std::uint64_t>(dropped)};
 }
 
 bool mapping_region_is_valid(const void* view) noexcept {
@@ -168,7 +184,6 @@ bool SharedRingPublisher::open(
     shared->mapping_bytes = static_cast<std::uint32_t>(kMappingBytes);
   }
 
-  // An older peer may still be using the existing v3 mapping without a marker.
   if (load32(&shared->producer_active) != 0 && process_is_alive(shared->producer_pid)) {
     close();
     return false;
@@ -185,6 +200,18 @@ bool SharedRingPublisher::open(
       (previous_generation & 1) != 0 ? previous_generation
                                      : previous_generation + 1;
   InterlockedExchange64(&shared->generation, configuring_generation);
+  const LONG64 last_cursor = (std::max)(load64(&shared->read_sequence),
+                                       load64(&shared->write_sequence));
+  if (last_cursor < 0 || last_cursor >= (std::numeric_limits<LONG64>::max)() - 1) {
+    close();
+    return false;
+  }
+  // Never reuse a cursor while this mapping survives. A suspended reader's
+  // compare-exchange must fail once the producer sets the new read cursor.
+  const LONG64 base = previous_generation == 0 ? 0 : last_cursor + 1;
+  InterlockedExchange64(&shared->read_sequence, base);
+  InterlockedExchange64(&shared->write_sequence, base);
+  InterlockedExchange64(&shared->sequence_base, base);
   format_ = {
       sample_rate,
       kChannelCount,
@@ -202,8 +229,6 @@ bool SharedRingPublisher::open(
   shared->capacity_blocks = kCapacityBlocks;
   shared->max_frames_per_block = kMaxFramesPerBlock;
   shared->format_checksum = detail::format_checksum(sample_rate, frames_per_block, sample_format);
-  InterlockedExchange64(&shared->write_sequence, 0);
-  InterlockedExchange64(&shared->read_sequence, 0);
   InterlockedExchange64(&shared->dropped_blocks, 0);
   // File-backed pages are committed lazily. Touch every capture page before
   // streaming so the ASIO callback does not take first-touch page faults.
@@ -289,11 +314,7 @@ StreamStats SharedRingPublisher::stats() const noexcept {
   if (view_ == nullptr) {
     return {};
   }
-  const SharedHeader* shared = header(view_);
-  return {
-      static_cast<std::uint64_t>(load64(&shared->write_sequence)),
-      static_cast<std::uint64_t>(load64(&shared->read_sequence)),
-      static_cast<std::uint64_t>(load64(&shared->dropped_blocks))};
+  return snapshot_stats(header(view_));
 }
 
 SharedRingReader::~SharedRingReader() {
@@ -352,8 +373,15 @@ bool SharedRingReader::open(
   owns_consumer_ = true;
   generation_ = generation;
   if (start_at_latest) {
-    InterlockedExchange64(
-        &shared->read_sequence, load64(&shared->write_sequence));
+    const LONG64 read = load64(&shared->read_sequence);
+    const LONG64 write = load64(&shared->write_sequence);
+    if (read < 0 || write < read || write - read > kCapacityBlocks ||
+        load64(&shared->generation) != generation ||
+        load32(&shared->ready) == 0 ||
+        InterlockedCompareExchange64(&shared->read_sequence, write, read) != read) {
+      close();
+      return false;
+    }
   }
   return true;
 }
@@ -438,7 +466,7 @@ bool SharedRingReader::read_block(void* interleaved, std::size_t sample_capacity
       load32(&shared->ready) == 0) {
     return false;
   }
-  InterlockedExchange64(&shared->read_sequence, read + 1);
+  if (InterlockedCompareExchange64(&shared->read_sequence, read + 1, read) != read) return false;
   *frames_read = format_.frames_per_block;
   return true;
 }
@@ -467,11 +495,7 @@ StreamStats SharedRingReader::stats() const noexcept {
   if (view_ == nullptr) {
     return {};
   }
-  const SharedHeader* shared = header(view_);
-  return {
-      static_cast<std::uint64_t>(load64(&shared->write_sequence)),
-      static_cast<std::uint64_t>(load64(&shared->read_sequence)),
-      static_cast<std::uint64_t>(load64(&shared->dropped_blocks))};
+  return snapshot_stats(header(view_));
 }
 
 std::uint64_t SharedRingReader::queued_blocks() const noexcept {
@@ -512,7 +536,8 @@ std::uint64_t SharedRingReader::discard_oldest(
     return 0;
   }
   const LONG64 replacement = write - static_cast<LONG64>(keep_blocks);
-  InterlockedExchange64(&shared->read_sequence, replacement);
+  if (load64(&shared->generation) != generation_ || load32(&shared->ready) == 0 ||
+      InterlockedCompareExchange64(&shared->read_sequence, replacement, read) != read) return 0;
   return static_cast<std::uint64_t>(replacement - read);
 }
 
@@ -587,11 +612,7 @@ bool SharedRingObserver::snapshot(StreamStatus* status) const noexcept {
       shared->frames_per_block,
       shared->bytes_per_sample, static_cast<SampleFormat>(shared->sample_format),
       static_cast<ChannelLayout>(shared->channel_layout), shared->payload_bytes};
-  // These counters are diagnostic snapshots and need not be one transaction.
-  status->stats = {
-      static_cast<std::uint64_t>(observe64(&shared->write_sequence)),
-      static_cast<std::uint64_t>(observe64(&shared->read_sequence)),
-      static_cast<std::uint64_t>(observe64(&shared->dropped_blocks))};
+  status->stats = snapshot_stats(shared);
   return true;
 }
 

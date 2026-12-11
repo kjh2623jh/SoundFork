@@ -299,8 +299,8 @@ Clock correction and endpoint recovery belong only in broadcast paths.
 
 ### Shared memory and fan-out
 
-- The input is `Local\SoundFork.Audio.v3`; OBS and relay outputs are
-  `Local\SoundFork.CaptureHub.v2.OBS` and `.Relay`. Each ring is single-consumer SPSC.
+- The input is `Local\SoundFork.Audio.v4`; OBS and relay outputs are
+  `Local\SoundFork.CaptureHub.v3.OBS` and `.Relay`. Each ring is single-consumer SPSC.
 - Prepare up to 64 blocks of 8,192 frames and touch roughly 4 MiB of data pages
   before streaming. Validate headers, mapping size, offsets and format checksums;
   cache validated copy sizes internally.
@@ -637,7 +637,7 @@ Store the original rate without resizing mappings. Relay opens a source-rate Int
 
 Automated coverage: 9 rates x 18 formats x 4 block sizes for raw byte identity and allocation-free callbacks; ring rate validation; real libobs 44.1/96kHz input to a 48kHz project. Non-48kHz DAC playback, Discord reception and extended hardware soak remain manual. No physical latency measurement is implied.
 
-- Input: `Local\SoundFork.Audio.v3`; outputs: `Local\SoundFork.CaptureHub.v2.OBS` and
+- Input: `Local\SoundFork.Audio.v4`; outputs: `Local\SoundFork.CaptureHub.v3.OBS` and
   `.Relay`. The 18 independent wire IDs use planar
   `[all left samples][all right samples]` storage.
 - Headers describe format, layout, sample width, channels, rate, frames and payload

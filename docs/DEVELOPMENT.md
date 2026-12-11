@@ -271,8 +271,8 @@ Debug UI 시험은 간헐적으로 기존 20초 제한을 초과했고 최종 �
 
 ### 공유 메모리와 캡처 분배
 
-- 원본 링은 `Local\SoundFork.Audio.v3`, OBS·Relay 출력은 각각
-  `Local\SoundFork.CaptureHub.v2.OBS`와 `.Relay`다. 각 링은 SPSC 단일 소비자다.
+- 원본 링은 `Local\SoundFork.Audio.v4`, OBS·Relay 출력은 각각
+  `Local\SoundFork.CaptureHub.v3.OBS`와 `.Relay`다. 각 링은 SPSC 단일 소비자다.
 - 최대 8,192프레임 블록 64개와 약 4 MiB 데이터 영역을 시작 전에 준비하고 페이지에 접근한다.
   헤더·매핑 크기·오프셋·포맷 체크섬을 검증하고 복사 크기를 내부에 캐시한다.
 - 공유 헤더 값을 콜백의 길이·오프셋으로 다시 신뢰하지 않는다. Interlocked 시퀀스와
@@ -571,7 +571,7 @@ Float32 최댓값으로 제한한다. OBS 부동소수점 경로는 Int32를 거
 WASAPI 릴레이는 기존 Int32 소비자 경로에 맞춰 변환한다. 유효 비트 정수는 하위 비트를
 추출·부호 확장하고 Int32 범위로 스케일한다. 상위 패딩은 샘플로 해석하지 않는다.
 
-- 입력은 `Local\SoundFork.Audio.v3`, 출력은 `Local\SoundFork.CaptureHub.v2.OBS`와 `.Relay`다.
+- 입력은 `Local\SoundFork.Audio.v4`, 출력은 `Local\SoundFork.CaptureHub.v3.OBS`와 `.Relay`다.
   형식은 독립 wire enum 18개이며 배치는 `[왼쪽 전체][오른쪽 전체]`다.
 - 헤더에는 형식·planar 배치·샘플 바이트 수·채널 수·샘플레이트·프레임 수·payload 길이가 있다.
   허용 값·범위·체크섬·길이 일치와 세대 번호를 검증하고, 복사에는 내부 캐시 길이만 사용한다.

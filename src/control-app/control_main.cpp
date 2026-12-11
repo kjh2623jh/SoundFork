@@ -1441,9 +1441,10 @@ void update_status(AppState* state) {
          << L"\r\n";
   } else {
     text << strings.asio_stream << L": " << strings.inactive << L"\r\n";
-    HANDLE legacy = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Local\\SoundFork.Audio.v2");
-    if (legacy != nullptr) {
-      CloseHandle(legacy);
+    soundfork::platform::UniqueHandle legacy{OpenFileMappingW(
+        FILE_MAP_READ, FALSE, L"Local\\SoundFork.Audio.v3")};
+    if (!legacy) legacy.reset(OpenFileMappingW(FILE_MAP_READ, FALSE, L"Local\\SoundFork.Audio.v2"));
+    if (legacy) {
       text << (state->language == UiLanguage::korean
           ? L"구버전 복제 스트림: 드라이버·허브·전달·OBS 플러그인을 같은 빌드로 업데이트하세요.\r\n"
           : L"Legacy capture stream: update driver, hub, relay and OBS plugin to the same build.\r\n");

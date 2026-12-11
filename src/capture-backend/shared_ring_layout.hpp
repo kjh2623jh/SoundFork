@@ -11,7 +11,7 @@
 namespace soundfork::capture::detail {
 
 inline constexpr std::uint32_t kMagic = 0x4B524653;  // "SFRK"
-inline constexpr std::uint32_t kVersion = 3;
+inline constexpr std::uint32_t kVersion = 4;
 inline constexpr std::size_t kHeaderBytes = 256;
 inline constexpr std::size_t kSamplesPerBlock =
     static_cast<std::size_t>(kMaxFramesPerBlock) * kChannelCount;
@@ -44,6 +44,7 @@ struct SharedHeader {
   std::uint32_t channel_layout;
   std::uint32_t payload_bytes;
   volatile LONG capture_error;
+  alignas(8) volatile LONG64 sequence_base;
 };
 
 constexpr std::uint32_t format_checksum(
@@ -62,12 +63,13 @@ constexpr std::size_t block_offset(std::size_t slot) noexcept {
 
 static_assert(sizeof(SharedHeader) <= kHeaderBytes);
 // Wire ABI must match in x86 and x64. No pointers, size_t or native atomics here.
-static_assert(sizeof(SharedHeader) == 112);
+static_assert(sizeof(SharedHeader) == 120);
 static_assert(offsetof(SharedHeader, generation) == 64);
 static_assert(offsetof(SharedHeader, write_sequence) == 72);
 static_assert(offsetof(SharedHeader, read_sequence) == 80);
 static_assert(offsetof(SharedHeader, dropped_blocks) == 88);
 static_assert(offsetof(SharedHeader, sample_format) == 96);
+static_assert(offsetof(SharedHeader, sequence_base) == 112);
 static_assert(kHeaderBytes % alignof(std::int32_t) == 0);
 static_assert(kMappingBytes <= std::numeric_limits<DWORD>::max());
 static_assert(block_offset(kCapacityBlocks) == kMappingBytes);

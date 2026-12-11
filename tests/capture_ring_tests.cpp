@@ -199,12 +199,26 @@ void test_raw_layout_and_validation() {
             !reader.read_planar(raw.data(), raw.size(), &frames) && reader.discard_oldest(0) == 0,
             "corrupt sequences accepted");
     InterlockedExchange64(&header->write_sequence, write);
+    reader.close();
+    publisher.close();
+    require(publisher.open(48000, 64, name.c_str(), format) &&
+        reader.open(name.c_str(), false) &&
+        publisher.publish_planar(left.data(), right.data()), "paused first read fixture");
+    const LONG64 stale_cursor = header->read_sequence;
     publisher.close();
     require(publisher.open(48000, 64, name.c_str(), format), "raw generation restart");
     require(publisher.publish_planar(left.data(), right.data()), "new generation publish");
+    // Model a consumer paused immediately before committing an old read.
+    require(InterlockedCompareExchange64(&header->read_sequence, stale_cursor + 1,
+                stale_cursor) != stale_cursor, "new generation reused a stale read cursor");
     require(reader.queued_blocks() == 0 && reader.discard_oldest(0) == 0 &&
             publisher.stats().consumed_blocks == 0, "old reader modified a new generation queue");
     require(!reader.stream_active() && !reader.read_planar(raw.data(), raw.size(), &frames), "stale generation readable");
+    require(reader.open(name.c_str(), false) &&
+        reader.read_planar(raw.data(), raw.size(), &frames) && frames == 64,
+        "replacement reader lost the first block");
+    require(publisher.stats().published_blocks == 1 && publisher.stats().consumed_blocks == 1,
+        "absolute cursors leaked into per-stream statistics");
     reader.close(); publisher.close();
   }
   require(!publisher.open(48000, UINT32_MAX, name.c_str()) &&

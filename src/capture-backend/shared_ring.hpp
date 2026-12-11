@@ -10,7 +10,7 @@
 
 namespace soundfork::capture {
 
-inline constexpr wchar_t kDefaultMappingName[] = L"Local\\SoundFork.Audio.v3";
+inline constexpr wchar_t kDefaultMappingName[] = L"Local\\SoundFork.Audio.v4";
 inline constexpr std::uint32_t kChannelCount = 2;
 inline constexpr std::uint32_t kCapacityBlocks = 64;
 inline constexpr std::uint32_t kMaxFramesPerBlock = 8192;
