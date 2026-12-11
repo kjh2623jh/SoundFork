@@ -1551,7 +1551,8 @@ void update_status(AppState* state) {
   EnableWindow(state->startup_checkbox,
       relay_mode == soundfork::control::RelayMode::entire_screen);
   SetWindowTextW(state->note,
-      registration.backend_clsid.starts_with(L"wasapi:")
+      registration.backend_clsid.starts_with(L"wasapi:") &&
+              !registration.backend_clsid.starts_with(L"wasapi:exclusive:")
           ? (state->language == UiLanguage::korean
               ? L"Windows 출력은 앱의 오디오로 재생됩니다. 중복 캡처를 피하려면 릴레이 전달은 끄고 OBS는 전용 소스를 사용하세요."
               : L"Windows output belongs to the app. Disable forwarding to avoid duplicate capture; use the dedicated OBS source.")

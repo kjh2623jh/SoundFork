@@ -53,12 +53,12 @@ HRESULT read_backend_clsid(CLSID* clsid) noexcept {
 }  // namespace
 
 HRESULT RegistryBackendFactory::create(IASIO** driver) noexcept {
-  bool windows = false;
-  return create_with_mode(driver, &windows);
+  PlaybackMode mode = PlaybackMode::vendor_asio;
+  return create_with_mode(driver, &mode);
 }
-HRESULT RegistryBackendFactory::create_with_mode(IASIO** driver, bool* windows) noexcept {
-  if(!windows) return E_POINTER;
-  *windows = false;
+HRESULT RegistryBackendFactory::create_with_mode(IASIO** driver, PlaybackMode* mode) noexcept {
+  if (!mode) return E_POINTER;
+  *mode = PlaybackMode::vendor_asio;
   if (driver == nullptr) {
     return E_POINTER;
   }
@@ -71,7 +71,7 @@ HRESULT RegistryBackendFactory::create_with_mode(IASIO** driver, bool* windows) 
     if(FAILED(selected)) return selected;
     if (selected == S_OK) {
       *driver = new WindowsAudioDriver(std::move(endpoint), make_windows_render_device(exclusive));
-      *windows = true;
+      *mode = exclusive ? PlaybackMode::windows_exclusive : PlaybackMode::windows_shared;
       return S_OK;
     }
   } catch (...) { return E_OUTOFMEMORY; }

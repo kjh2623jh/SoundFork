@@ -152,12 +152,22 @@ void test_settings() {
       soundfork::read_windows_output(&endpoint) == S_OK && endpoint == L"test-device", "Windows device persistence");
   require(soundfork::save_windows_output(std::wstring(L"bad\0id", 6)) == ERROR_INVALID_DATA, "embedded NUL accepted");
   soundfork::RegistryBackendFactory factory;
-  IASIO* driver = nullptr; bool windows = false;
-  require(factory.create_with_mode(&driver, &windows) == S_OK && windows && driver, "Windows backend factory selection");
+  using soundfork::PlaybackMode;
+  IASIO* driver = nullptr;
+  auto mode = PlaybackMode::vendor_asio;
+  require(factory.create_with_mode(&driver, &mode) == S_OK &&
+      mode == PlaybackMode::windows_shared && driver &&
+      !soundfork::needs_application_relay(mode), "shared output must skip the internal relay");
+  driver->Release(); driver = nullptr;
+  require(soundfork::save_windows_output(L"exclusive:test-device") == ERROR_SUCCESS &&
+      factory.create_with_mode(&driver, &mode) == S_OK &&
+      mode == PlaybackMode::windows_exclusive && driver &&
+      soundfork::needs_application_relay(mode), "exclusive output must allow the internal relay");
   driver->Release(); driver = nullptr;
   require(soundfork::save_windows_output(L"") == ERROR_SUCCESS &&
       soundfork::read_windows_output(&endpoint) == S_FALSE, "vendor mode restore");
-  require(FAILED(factory.create_with_mode(&driver, &windows)) && !windows && !driver,
+  require(FAILED(factory.create_with_mode(&driver, &mode)) &&
+      mode == PlaybackMode::vendor_asio && soundfork::needs_application_relay(mode) && !driver,
       "missing vendor unexpectedly fell back to Windows");
 }
 void test_render_policy() {

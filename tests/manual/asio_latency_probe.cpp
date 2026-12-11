@@ -147,7 +147,11 @@ struct Factory : soundfork::IBackendFactory {
     try { windows = new soundfork::WindowsAudioDriver(endpoint); *driver = windows; return S_OK; }
     catch(...) { *driver = nullptr; return E_OUTOFMEMORY; }
   }
-  HRESULT create_with_mode(IASIO** driver, bool* mode) noexcept override { *mode = true; return create(driver); }
+  HRESULT create_with_mode(IASIO** driver, soundfork::PlaybackMode* mode) noexcept override {
+    if (!driver || !mode) return E_POINTER;
+    *mode = soundfork::PlaybackMode::windows_shared;
+    return create(driver);
+  }
 };
 struct Driver {
   IASIO* value = nullptr; HMODULE module = nullptr;

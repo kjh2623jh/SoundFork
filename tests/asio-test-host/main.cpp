@@ -33,9 +33,11 @@ class WindowsFactory final : public soundfork::IBackendFactory {
     }
     catch(...) { *driver = nullptr; return E_OUTOFMEMORY; }
   }
-  HRESULT create_with_mode(IASIO** driver, bool* windows) noexcept override {
-    if (!driver || !windows) return E_POINTER;
-    *windows = true; return create(driver);
+  HRESULT create_with_mode(IASIO** driver, soundfork::PlaybackMode* mode) noexcept override {
+    if (!driver || !mode) return E_POINTER;
+    *mode = exclusive_ ? soundfork::PlaybackMode::windows_exclusive
+                       : soundfork::PlaybackMode::windows_shared;
+    return create(driver);
   }
  private:
   std::wstring endpoint_;
