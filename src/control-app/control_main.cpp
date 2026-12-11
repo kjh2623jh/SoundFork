@@ -1058,13 +1058,17 @@ std::wstring_view selected_playback_backend(const AppState& state) {
   return state.drivers[static_cast<std::size_t>(index)].clsid;
 }
 
+void layout_controls(AppState* state, int width);
+
 void update_exclusive_checkbox(AppState* state, std::wstring_view saved) {
   const auto selected = selected_playback_backend(*state);
   const bool windows_output = selected.starts_with(L"wasapi:");
   const bool exclusive = windows_output && saved.starts_with(L"wasapi:exclusive:") &&
       equals_ignore_case(selected.substr(7), saved.substr(7 + soundfork::kWindowsExclusiveEndpointPrefix.size()));
+  const bool availability_changed = (IsWindowEnabled(state->exclusive_playback) != FALSE) != windows_output;
   EnableWindow(state->exclusive_playback, windows_output);
   SendMessageW(state->exclusive_playback, BM_SETCHECK, exclusive ? BST_CHECKED : BST_UNCHECKED, 0);
+  if (availability_changed && state->panel.page == 0) layout_controls(state, 0);
 }
 
 std::wstring playback_request(const AppState& state) {
@@ -1123,8 +1127,6 @@ bool has_vb_cable(const AppState& state) {
   return std::any_of(state.endpoints.begin(), state.endpoints.end(),
       [](const Endpoint& endpoint) { return endpoint.kind == EndpointKind::vb_cable; });
 }
-
-void layout_controls(AppState* state, int width);
 
 void refresh_endpoint_combo(AppState* state, std::vector<Endpoint> endpoints,
                             std::wstring_view saved, bool relabel = false) {
@@ -1764,13 +1766,15 @@ void layout_controls(AppState* state, int) {
   const auto move = [page_offset](HWND h, int x, int y, int w, int height) {
     MoveWindow(h, x, y + page_offset, w, height, TRUE);
   };
-  move(state->output_group, 12, 12, width - 24, 104);
+  const bool show_exclusive = IsWindowEnabled(state->exclusive_playback) != FALSE;
+  const int exclusive_row = show_exclusive ? 22 : 0;
+  move(state->output_group, 12, 12, width - 24, 82 + exclusive_row);
   move(state->backend_combo, 26, 42, width - 146, 200);
   move(state->apply_button, width - 108, 41, 82, 26);
   move(state->exclusive_playback, 26, 76, width - 52, 24);
-  move(p.playback_info, 12, 130, width - 24, 110);
-  move(p.playback_note, 26, 154, width - 52, 72);
-  move(state->refresh_button, 26, 254, 130, 26);
+  move(p.playback_info, 12, 108 + exclusive_row, width - 24, 110);
+  move(p.playback_note, 26, 132 + exclusive_row, width - 52, 72);
+  move(state->refresh_button, 26, 232 + exclusive_row, 130, 26);
   const bool show_vb_cable_help = !has_vb_cable(*state);
   const int vb_cable_row = show_vb_cable_help ? 42 : 0;
   move(state->forwarding_group, 12, 12, width - 24, 196 + vb_cable_row);
@@ -1826,7 +1830,9 @@ void layout_controls(AppState* state, int) {
   for (const auto& page : p.pages)
     for (auto control : page) ShowWindow(control, SW_HIDE);
   for (auto control : p.pages[p.page]) {
-    if (control != state->vb_cable_button || show_vb_cable_help) ShowWindow(control, SW_SHOW);
+    if (control == state->vb_cable_button && !show_vb_cable_help) continue;
+    if (control == state->exclusive_playback && !show_exclusive) continue;
+    ShowWindow(control, SW_SHOW);
   }
   if (const auto focus = GetFocus();
       focus && IsChild(state->window, focus) && !IsWindowVisible(focus))

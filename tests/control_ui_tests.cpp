@@ -50,7 +50,8 @@ std::wstring caption(HWND control) {
 void check_pages(AppState& state) {
   const HWND window = state.window;
   const auto expected_visible = [&state](HWND control, bool current_page) {
-    return current_page && (control != state.vb_cable_button || !has_vb_cable(state));
+    return current_page && (control != state.vb_cable_button || !has_vb_cable(state)) &&
+        (control != state.exclusive_playback || IsWindowEnabled(control));
   };
   for (const auto language : {UiLanguage::korean, UiLanguage::english}) {
     apply_language(&state, language, false);
@@ -233,6 +234,7 @@ int wmain(int argc, wchar_t** argv) {
       SendMessageW(combo, CB_SETCURSEL, 1, 0);
       update_exclusive_checkbox(&state, L"wasapi:exclusive:other");
       require_ui(IsWindowEnabled(state.exclusive_playback) &&
+          (GetWindowLongPtrW(state.exclusive_playback, GWL_STYLE) & WS_VISIBLE) != 0 &&
           playback_request(state) == L"wasapi:fixture", "another device inherited exclusive mode");
       update_exclusive_checkbox(&state, L"wasapi:exclusive:fixture");
       require_ui(playback_request(state) == L"wasapi:exclusive:fixture", "saved exclusive mode not restored");
@@ -241,6 +243,7 @@ int wmain(int argc, wchar_t** argv) {
       SendMessageW(combo, CB_SETCURSEL, 0, 0);
       update_exclusive_checkbox(&state, L"wasapi:exclusive:fixture");
       require_ui(!IsWindowEnabled(state.exclusive_playback) &&
+          (GetWindowLongPtrW(state.exclusive_playback, GWL_STYLE) & WS_VISIBLE) == 0 &&
           playback_request(state) == L"vendor", "vendor ASIO allowed exclusive mode");
       populate_backend_combo(&state);
     }
