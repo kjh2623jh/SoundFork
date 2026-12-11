@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 #include <emmintrin.h>
+#include <string>
 
 #include "capture-backend/shared_ring_layout.hpp"
 
@@ -71,6 +72,19 @@ bool process_is_alive(std::uint32_t process_id) noexcept {
   return wait_result == WAIT_TIMEOUT;
 }
 
+platform::UniqueHandle claim_ring_role(const wchar_t* mapping_name, const wchar_t* suffix) noexcept {
+  try {
+    const std::wstring name = std::wstring(mapping_name) + suffix;
+    // The event is a lifetime marker. It is never signalled or waited on.
+    // Its creation atomically claims the role, and Windows closes it on process exit.
+    platform::UniqueHandle marker{CreateEventW(nullptr, TRUE, FALSE, name.c_str())};
+    if (!marker || GetLastError() == ERROR_ALREADY_EXISTS) return platform::UniqueHandle{};
+    return marker;
+  } catch (...) {
+    return platform::UniqueHandle{};
+  }
+}
+
 bool valid_header(const SharedHeader* value) noexcept {
   return value != nullptr && value->magic == kMagic &&
          value->version == kVersion &&
@@ -122,6 +136,8 @@ bool SharedRingPublisher::open(
     return false;
   }
 
+  ownership_ = claim_ring_role(mapping_name, L".ProducerOwner");
+  if (!ownership_) return false;
   mapping_ = CreateFileMappingW(
       INVALID_HANDLE_VALUE,
       nullptr,
@@ -130,17 +146,13 @@ bool SharedRingPublisher::open(
       static_cast<DWORD>(kMappingBytes),
       mapping_name);
   if (mapping_ == nullptr) {
+    close();
     return false;
   }
   const bool newly_created = GetLastError() != ERROR_ALREADY_EXISTS;
   view_ = MapViewOfFile(mapping_, FILE_MAP_ALL_ACCESS, 0, 0, kMappingBytes);
   if (!mapping_region_is_valid(view_)) {
-    if (view_ != nullptr) {
-      UnmapViewOfFile(view_);
-      view_ = nullptr;
-    }
-    CloseHandle(mapping_);
-    mapping_ = nullptr;
+    close();
     return false;
   }
 
@@ -156,21 +168,15 @@ bool SharedRingPublisher::open(
     shared->mapping_bytes = static_cast<std::uint32_t>(kMappingBytes);
   }
 
-  if (InterlockedCompareExchange(&shared->producer_active, 1, 0) != 0) {
-    const std::uint32_t owner = shared->producer_pid;
-    if (owner == GetCurrentProcessId() || process_is_alive(owner)) {
-      close();
-      return false;
-    }
-    InterlockedCompareExchange(&shared->producer_active, 0, 1);
-    if (InterlockedCompareExchange(&shared->producer_active, 1, 0) != 0) {
-      close();
-      return false;
-    }
+  // An older peer may still be using the existing v3 mapping without a marker.
+  if (load32(&shared->producer_active) != 0 && process_is_alive(shared->producer_pid)) {
+    close();
+    return false;
   }
   owns_producer_ = true;
-
   InterlockedExchange(&shared->ready, 0);
+  shared->producer_pid = GetCurrentProcessId();
+  InterlockedExchange(&shared->producer_active, 1);
   const LONG64 previous_generation = load64(&shared->generation);
   if (previous_generation < 0 || previous_generation > (std::numeric_limits<LONG64>::max)() - 4) {
     close(); return false;
@@ -196,7 +202,6 @@ bool SharedRingPublisher::open(
   shared->capacity_blocks = kCapacityBlocks;
   shared->max_frames_per_block = kMaxFramesPerBlock;
   shared->format_checksum = detail::format_checksum(sample_rate, frames_per_block, sample_format);
-  shared->producer_pid = GetCurrentProcessId();
   InterlockedExchange64(&shared->write_sequence, 0);
   InterlockedExchange64(&shared->read_sequence, 0);
   InterlockedExchange64(&shared->dropped_blocks, 0);
@@ -239,6 +244,7 @@ void SharedRingPublisher::close() noexcept {
     CloseHandle(mapping_);
     mapping_ = nullptr;
   }
+  ownership_.reset();
 }
 
 bool SharedRingPublisher::publish_int32_stereo(
@@ -306,18 +312,16 @@ bool SharedRingReader::open(
   if (mapping_name == nullptr || mapping_name[0] == L'\0') {
     return false;
   }
+  ownership_ = claim_ring_role(mapping_name, L".ConsumerOwner");
+  if (!ownership_) return false;
   mapping_ = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, mapping_name);
   if (mapping_ == nullptr) {
+    close();
     return false;
   }
   view_ = MapViewOfFile(mapping_, FILE_MAP_ALL_ACCESS, 0, 0, kMappingBytes);
   if (!mapping_region_is_valid(view_)) {
-    if (view_ != nullptr) {
-      UnmapViewOfFile(view_);
-      view_ = nullptr;
-    }
-    CloseHandle(mapping_);
-    mapping_ = nullptr;
+    close();
     return false;
   }
 
@@ -328,19 +332,10 @@ bool SharedRingReader::open(
     close();
     return false;
   }
-  if (InterlockedCompareExchange(&shared->consumer_active, 1, 0) != 0) {
-    const std::uint32_t owner = shared->consumer_pid;
-    if (owner == GetCurrentProcessId() || process_is_alive(owner)) {
-      close();
-      return false;
-    }
-    InterlockedCompareExchange(&shared->consumer_active, 0, 1);
-    if (InterlockedCompareExchange(&shared->consumer_active, 1, 0) != 0) {
-      close();
-      return false;
-    }
+  if (load32(&shared->consumer_active) != 0 && process_is_alive(shared->consumer_pid)) {
+    close();
+    return false;
   }
-  owns_consumer_ = true;
   format_ = {
       shared->sample_rate,
       shared->channel_count,
@@ -353,6 +348,8 @@ bool SharedRingReader::open(
     return false;
   }
   shared->consumer_pid = GetCurrentProcessId();
+  InterlockedExchange(&shared->consumer_active, 1);
+  owns_consumer_ = true;
   generation_ = generation;
   if (start_at_latest) {
     InterlockedExchange64(
@@ -378,6 +375,7 @@ void SharedRingReader::close() noexcept {
     CloseHandle(mapping_);
     mapping_ = nullptr;
   }
+  ownership_.reset();
 }
 
 bool SharedRingReader::read_int32_stereo(

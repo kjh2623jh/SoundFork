@@ -1,11 +1,14 @@
 #include <windows.h>
 
 #include <array>
+#include <barrier>
 #include <cstdint>
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <thread>
 #include <vector>
 
 #include "capture-backend/shared_ring.hpp"
@@ -97,6 +100,15 @@ void test_shared_ring() {
     throw std::runtime_error("test could not map shared layout");
   }
   auto* shared = static_cast<soundfork::capture::detail::SharedHeader*>(view);
+  // Simulate the previous active-flag/PID publication gap. An owned role
+  // stays exclusive even if another process would observe a zero PID.
+  shared->producer_pid = 0;
+  shared->consumer_pid = 0;
+  const bool duplicate_producer = second_publisher.open(48000, 64, mapping_name.c_str());
+  const bool duplicate_consumer = second_reader.open(mapping_name.c_str());
+  shared->producer_pid = GetCurrentProcessId();
+  shared->consumer_pid = GetCurrentProcessId();
+  require(!duplicate_producer && !duplicate_consumer, "missing PID allowed duplicate ownership");
   const std::uint32_t original_frames = shared->frames_per_block;
   shared->frames_per_block = soundfork::capture::kMaxFramesPerBlock;
   require(
@@ -224,12 +236,74 @@ void test_raw_layout_and_validation() {
           status.capture_error == CaptureError::sample_format && !reader.open(name.c_str()), "disabled mapping consumable");
 }
 
+void test_simultaneous_claims() {
+  using namespace soundfork::capture;
+  const auto name = L"Local\\SoundFork.ConcurrentRing." + std::to_wstring(GetCurrentProcessId());
+  SharedRingPublisher publishers[2];
+  SharedRingReader readers[2];
+  const auto race = [](auto open) {
+    bool acquired[2]{};
+    std::barrier start(2);
+    std::jthread peer([&] {
+      start.arrive_and_wait();
+      acquired[0] = open(0);
+    });
+    start.arrive_and_wait();
+    acquired[1] = open(1);
+    peer.join();
+    return acquired[0] != acquired[1];
+  };
+  require(race([&](int index) { return publishers[index].open(48000, 64, name.c_str()); }),
+      "simultaneous producer opens did not leave exactly one owner");
+  require(race([&](int index) { return readers[index].open(name.c_str()); }),
+      "simultaneous consumer opens did not leave exactly one owner");
+}
+
+void test_process_exit_releases_claims(const wchar_t* executable) {
+  using namespace soundfork::capture;
+  const auto name = L"Local\\SoundFork.RingOwnerExit." + std::to_wstring(GetCurrentProcessId());
+  SharedRingPublisher publisher;
+  SharedRingObserver observer;
+  require(publisher.open(48000, 64, name.c_str()) && observer.open(name.c_str()), "exit fixture mapping");
+  // Keep the mapping alive across child exits so the published owner metadata stays behind.
+  publisher.close();
+  const auto exit_with_claim = [&](const wchar_t* role) {
+    std::wstring command = L"\"" + std::wstring(executable) + L"\" " + role + L" " + name;
+    STARTUPINFOW startup{sizeof(startup)};
+    PROCESS_INFORMATION process{};
+    require(CreateProcessW(executable, command.data(), nullptr, nullptr, FALSE,
+        CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process) != FALSE, "owner fixture could not start");
+    soundfork::platform::UniqueHandle child{process.hProcess}, thread{process.hThread};
+    if (WaitForSingleObject(child.value, 5000) != WAIT_OBJECT_0) {
+      TerminateProcess(child.value, 1);
+      throw std::runtime_error("owner fixture did not exit");
+    }
+    DWORD code = 1;
+    require(GetExitCodeProcess(child.value, &code) && code == 0, "child failed to acquire ring");
+  };
+  exit_with_claim(L"--exit-producer");
+  require(publisher.open(48000, 64, name.c_str()), "producer could not recover after process exit");
+  exit_with_claim(L"--exit-consumer");
+  SharedRingReader reader;
+  require(reader.open(name.c_str()), "consumer could not recover after process exit");
+}
+
 }  // namespace
 
-int main() {
+int wmain(int argc, wchar_t** argv) {
+  if (argc == 3 && std::wstring_view(argv[1]) == L"--exit-producer") {
+    soundfork::capture::SharedRingPublisher publisher;
+    ExitProcess(publisher.open(48000, 64, argv[2]) ? 0 : 1);
+  }
+  if (argc == 3 && std::wstring_view(argv[1]) == L"--exit-consumer") {
+    soundfork::capture::SharedRingReader reader;
+    ExitProcess(reader.open(argv[2]) ? 0 : 1);
+  }
   try {
     test_shared_ring();
     test_raw_layout_and_validation();
+    test_simultaneous_claims();
+    test_process_exit_releases_claims(argv[0]);
     std::cout << "SoundFork shared capture ring tests passed\n";
     return 0;
   } catch (const std::exception& error) {

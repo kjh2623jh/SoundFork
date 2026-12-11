@@ -6,6 +6,7 @@
 #include <cstdint>
 
 #include "capture-backend/sample_format.hpp"
+#include "platform/unique_handle.hpp"
 
 namespace soundfork::capture {
 
@@ -93,6 +94,7 @@ class SharedRingPublisher final {
 
  private:
   HANDLE mapping_ = nullptr;
+  platform::UniqueHandle ownership_;
   void* view_ = nullptr;
   bool owns_producer_ = false;
   StreamFormat format_{};
@@ -131,6 +133,7 @@ class SharedRingReader final {
   bool read_block(void* destination, std::size_t capacity, std::uint32_t* frames_read,
                   ReadMode mode) noexcept;
   HANDLE mapping_ = nullptr;
+  platform::UniqueHandle ownership_;
   void* view_ = nullptr;
   bool owns_consumer_ = false;
   StreamFormat format_{};
