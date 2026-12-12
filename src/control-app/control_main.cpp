@@ -1918,7 +1918,7 @@ void translate_panel(AppState* state) {
   SetWindowTextW(p.custom, ko ? L"변경…" : L"Edit…");
   SetWindowTextW(p.playback_info, ko ? L"ASIO 연결 상태" : L"ASIO stream status");
   SetWindowTextW(state->output_group, ko ? L"재생 출력" : L"Playback output");
-  SetWindowTextW(state->exclusive_playback, ko ? L"독점 모드 (실험)" : L"Exclusive mode (experimental)");
+  SetWindowTextW(state->exclusive_playback, ko ? L"독점 모드" : L"Exclusive mode");
   SetWindowTextW(p.buffer_group, ko ? L"방송 오디오 설정" : L"Broadcast audio settings");
   SetWindowTextW(p.buffer_note,
                  ko ? L"버퍼 시간은 방송용 여유량이며 실측 지연이 아닙니다.\r\n\r\n채널 변경은 "

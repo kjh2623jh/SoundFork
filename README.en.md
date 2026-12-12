@@ -28,7 +28,7 @@ Executables are not code-signed, so Windows SmartScreen may show a warning.
 Open the control panel from **SoundFork Control** in the Start menu. For game
 playback alone, neither the control panel nor audio forwarding needs to stay open.
 
-For Windows playback devices, you can enable **Exclusive mode (experimental)**.
+For Windows playback devices, you can enable **Exclusive mode**.
 Press **Apply** and restart the game or DAW. Other apps cannot play sound through
 the same device while exclusive playback is active.
 
