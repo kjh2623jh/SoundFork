@@ -1,6 +1,5 @@
 #include "audio-bridge/proxy_driver.hpp"
 
-#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <new>

@@ -17,6 +17,14 @@ CMake도 찾으며, 구성·빌드 후 기본적으로 CTest까지 실행한다.
 CTest 실행만 생략하는 CodeQL용 옵션이며 일반 CI·릴리스에서는 사용하지 않는다.
 기본 빌드는 `1.3.2`이다. 릴리스 버전은 `-Version`으로 명시할 수 있다.
 
+Zed 등 clangd 기반 에디터는 저장소 루트에서 `windows-clangd` 프리셋을 구성한다.
+Visual Studio의 x64 개발자 터미널에서 CMake와 Ninja를 사용할 수 있으면
+`cmake --preset windows-clangd`를 실행한다. Ninja가 PATH에 없으면
+`-DCMAKE_MAKE_PROGRAM`에 Visual Studio에 포함된 `ninja.exe` 경로를 지정한다.
+`.clangd`가 `build/windows-clangd/compile_commands.json`을 읽으므로 별도로 빌드할 필요는 없다.
+OBS 플러그인까지 분석하려면 SDK 준비 후 같은 프리셋에
+`-DSOUNDFORK_BUILD_OBS_PLUGIN=ON -DSOUNDFORK_OBS_SDK_ROOT=build/obs-sdk`를 추가한다.
+
 제어판은 처음 표시될 때 프로세스당 한 번 업데이트를 비동기로 확인한다. 로그인 트레이 시작은
 창을 펼칠 때까지 미룬다. 자동 확인의 최신·실패 결과는 조용히 처리하고 새 버전만 안내한다.
 알림 해제는 `HKCU\Software\SoundFork\AutomaticUpdateNotifications` DWORD(기본 1)에 저장한다.

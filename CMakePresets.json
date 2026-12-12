@@ -27,6 +27,17 @@
         "CMAKE_INSTALL_PREFIX": "${sourceDir}/out",
         "BUILD_TESTING": "ON"
       }
+    },
+    {
+      "name": "windows-clangd",
+      "displayName": "Windows x64 editor compilation database (Ninja)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/windows-clangd",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "BUILD_TESTING": "ON"
+      }
     }
   ],
   "buildPresets": [

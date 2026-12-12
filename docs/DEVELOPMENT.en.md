@@ -17,6 +17,15 @@ Studio's bundled CMake, then configures, builds and runs CTest by default.
 `-SkipTests` preserves compilation and skips only CTest execution for CodeQL;
 normal CI and releases do not pass this switch.
 The default build version is `1.3.2`; `-Version` may override it for release builds.
+
+For Zed or another clangd-based editor, run `cmake --preset windows-clangd`
+from the repository root in an x64 Visual Studio developer terminal with CMake
+and Ninja available. If Ninja is missing from PATH, pass its Visual Studio
+installation path with `-DCMAKE_MAKE_PROGRAM`. The project’s `.clangd` reads
+`build/windows-clangd/compile_commands.json` as soon as configuration finishes.
+To include the OBS plugin, prepare its SDK and add
+`-DSOUNDFORK_BUILD_OBS_PLUGIN=ON -DSOUNDFORK_OBS_SDK_ROOT=build/obs-sdk`.
+
 Control checks asynchronously once per process on its first visible opening; hidden
 sign-in startup waits until the window is opened. Automatic failures/up-to-date results
 are silent. The opt-out is stored in `HKCU\Software\SoundFork\AutomaticUpdateNotifications`

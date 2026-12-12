@@ -104,15 +104,11 @@ constexpr int kTrayOpen = 2201;
 constexpr int kTrayToggleRelay = 2202;
 constexpr int kTrayExitControl = 2203;
 constexpr int kTrayStopAndExit = 2204;
-constexpr int kObsInstalledStatus = 2301;
-constexpr int kObsBundledStatus = 2302;
 constexpr int kObsInstall = 2303;
 constexpr int kObsRemove = 2304;
 constexpr int kObsInformation = 2305;
 constexpr wchar_t kVbCableUrl[] = L"https://vb-audio.com/Cable/";
 constexpr wchar_t kProjectUrl[] = L"https://github.com/kjh2623jh/SoundFork";
-constexpr wchar_t kReleasesUrl[] =
-    L"https://github.com/kjh2623jh/SoundFork/releases";
 
 using RegistryKey = soundfork::platform::UniqueRegistryKey;
 
@@ -725,7 +721,8 @@ bool start_relay(
                          L" --system-share --persistent";
   std::vector<wchar_t> mutable_command(command.begin(), command.end());
   mutable_command.push_back(L'\0');
-  STARTUPINFOW startup{sizeof(startup)};
+  STARTUPINFOW startup{};
+  startup.cb = sizeof(startup);
   PROCESS_INFORMATION process{};
   if (!CreateProcessW(
           relay_path.c_str(),
@@ -778,7 +775,8 @@ bool invoke_x86_registration(bool install, std::wstring_view clsid, std::wstring
   }
   std::wstring command = quote_argument(path) + (install ? L" --register " + quote_argument(clsid) : L" --unregister");
   std::vector<wchar_t> writable(command.begin(), command.end()); writable.push_back(L'\0');
-  STARTUPINFOW startup{sizeof(startup)};
+  STARTUPINFOW startup{};
+  startup.cb = sizeof(startup);
   PROCESS_INFORMATION process{};
   if (!CreateProcessW(path.c_str(), writable.data(), nullptr, nullptr, FALSE,
       CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process)) {
@@ -953,7 +951,8 @@ bool invoke_adjacent_driver_registration(
 bool elevate_set_backend(HWND owner, std::wstring_view clsid) {
   const std::wstring parameters =
       std::wstring(L"--set-backend ") + quote_argument(clsid);
-  SHELLEXECUTEINFOW execute{sizeof(execute)};
+  SHELLEXECUTEINFOW execute{};
+  execute.cbSize = sizeof(execute);
   execute.fMask = SEE_MASK_NOCLOSEPROCESS;
   execute.hwnd = owner;
   execute.lpVerb = L"runas";
@@ -1034,7 +1033,8 @@ void start_obs_operation(AppState* state, bool install) {
       DWORD result = static_cast<DWORD>(obs_plugin::Error::file_operation);
       const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
       if (SUCCEEDED(com)) {
-        SHELLEXECUTEINFOW execute{sizeof(execute)};
+        SHELLEXECUTEINFOW execute{};
+        execute.cbSize = sizeof(execute);
         execute.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
         execute.hwnd = state->window;
         execute.lpVerb = L"runas";
@@ -1188,7 +1188,8 @@ void populate_endpoint_combo(AppState* state, bool relabel = false) {
 
 void notify_startup_error(AppState* state) {
   diagnostics::log().write(diagnostics::Level::error, "automatic_forwarding_failed");
-  NOTIFYICONDATAW data{sizeof(data)};
+  NOTIFYICONDATAW data{};
+  data.cbSize = sizeof(data);
   data.hWnd = state->window;
   data.uID = kTrayIconId;
   data.uFlags = NIF_INFO;
@@ -1246,7 +1247,8 @@ std::wstring tray_tooltip(const AppState* state) {
 }
 
 bool add_tray_icon(AppState* state) {
-  NOTIFYICONDATAW data{sizeof(data)};
+  NOTIFYICONDATAW data{};
+  data.cbSize = sizeof(data);
   data.hWnd = state->window;
   data.uID = kTrayIconId;
   data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
@@ -1269,7 +1271,8 @@ void update_tray_icon(AppState* state) {
   if (!state->tray_icon_added) {
     return;
   }
-  NOTIFYICONDATAW data{sizeof(data)};
+  NOTIFYICONDATAW data{};
+  data.cbSize = sizeof(data);
   data.hWnd = state->window;
   data.uID = kTrayIconId;
   data.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP;
@@ -1284,7 +1287,8 @@ void remove_tray_icon(AppState* state) {
   if (!state->tray_icon_added) {
     return;
   }
-  NOTIFYICONDATAW data{sizeof(data)};
+  NOTIFYICONDATAW data{};
+  data.cbSize = sizeof(data);
   data.hWnd = state->window;
   data.uID = kTrayIconId;
   (void)Shell_NotifyIconW(NIM_DELETE, &data);
@@ -1296,7 +1300,8 @@ void show_tray_notification(AppState* state) {
     return;
   }
   const UiStrings& strings = ui_strings(state->language);
-  NOTIFYICONDATAW data{sizeof(data)};
+  NOTIFYICONDATAW data{};
+  data.cbSize = sizeof(data);
   data.hWnd = state->window;
   data.uID = kTrayIconId;
   data.uFlags = NIF_INFO;
@@ -1863,7 +1868,8 @@ void layout_controls(AppState* state, int) {
 }
 
 void resize_for_update_notice(AppState* state, int delta, int minimum_width = 0) {
-  WINDOWPLACEMENT placement{sizeof(placement)};
+  WINDOWPLACEMENT placement{};
+  placement.length = sizeof(placement);
   if (!GetWindowPlacement(state->window, &placement)) return;
   auto& bounds = placement.rcNormalPosition;
   bounds.bottom += delta;
@@ -2903,7 +2909,8 @@ int run_control_app(HINSTANCE instance, int show_command, bool startup_launch) {
   diagnostics::log().write(diagnostics::Level::info, "control_start", startup_launch ? "origin=login" : "origin=manual");
   state.language = load_ui_language();
   taskbar_created_message = RegisterWindowMessageW(L"TaskbarCreated");
-  WNDCLASSEXW window_class{sizeof(window_class)};
+  WNDCLASSEXW window_class{};
+  window_class.cbSize = sizeof(window_class);
   window_class.style = CS_HREDRAW | CS_VREDRAW;
   window_class.lpfnWndProc = &window_proc;
   window_class.hInstance = instance;
