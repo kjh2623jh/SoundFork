@@ -47,6 +47,57 @@ std::wstring caption(HWND control) {
   text.resize(std::wcslen(text.c_str()));
   return text;
 }
+
+LRESULT CALLBACK observe_connection_list(HWND window, UINT message, WPARAM wparam,
+                                         LPARAM lparam, UINT_PTR, DWORD_PTR context) {
+  if (message == LVM_SETITEMTEXTW || message == LVM_INSERTITEMW || message == LVM_DELETEALLITEMS)
+    ++*reinterpret_cast<unsigned*>(context);
+  return DefSubclassProc(window, message, wparam, lparam);
+}
+
+void check_connection_status(AppState& state) {
+  const auto list = state.panel.information;
+  unsigned mutations = 0;
+  require_ui(SetWindowSubclass(list, observe_connection_list, 1,
+                 reinterpret_cast<DWORD_PTR>(&mutations)) != FALSE, "connection list subclass");
+  const auto cell = [&](int row, int column) {
+    wchar_t value[64]{};
+    LVITEMW item{};
+    item.iSubItem = column;
+    item.cchTextMax = static_cast<int>(std::size(value));
+    item.pszText = value;
+    SendMessageW(list, LVM_GETITEMTEXTW, row, reinterpret_cast<LPARAM>(&item));
+    return std::wstring(value);
+  };
+  const auto language = state.language;
+  state.language = UiLanguage::english;
+  RegistrationStatus registration{};
+  registration.asio_registered = true;
+  soundfork::capture::StreamStatus stream{};
+  stream.format.sample_rate = 48000;
+  stream.format.frames_per_block = 64;
+  update_panel_status(&state, registration, stream, true);
+  require_ui(cell(0, 1) == L"Registered" && cell(1, 1) == L"Connected" &&
+      cell(2, 1) == L"48000 Hz" && cell(3, 1) == L"64 frames", "active connection rows");
+  ListView_SetItemState(list, 2, LVIS_SELECTED, LVIS_SELECTED);
+  const auto initial_mutations = mutations;
+  ++stream.stats.published_blocks;
+  update_panel_status(&state, registration, stream, true);
+  require_ui(mutations == initial_mutations, "unchanged connection display rewrote the list");
+  stream.format.sample_rate = 96000;
+  update_panel_status(&state, registration, stream, true);
+  require_ui(cell(2, 1) == L"96000 Hz" &&
+      SendMessageW(list, LVM_GETNEXTITEM, static_cast<WPARAM>(-1), LVNI_SELECTED) == 2,
+      "rate change lost selected row or did not refresh the value");
+  state.language = UiLanguage::korean;
+  update_panel_status(&state, registration, stream, false);
+  require_ui(cell(0, 0) == L"드라이버 등록" && cell(1, 1) == L"대기 중" &&
+      cell(2, 1) == L"—" && cell(3, 1) == L"—", "language or disconnected status left stale text");
+  RemoveWindowSubclass(list, observe_connection_list, 1);
+  state.language = language;
+  update_status(&state);
+}
+
 void check_pages(AppState& state) {
   const HWND window = state.window;
   const auto expected_visible = [&state](HWND control, bool current_page) {
@@ -305,6 +356,7 @@ int wmain(int argc, wchar_t** argv) {
     SendMessageW(state.startup_checkbox, BM_SETCHECK, expected_startup == BST_CHECKED ? BST_UNCHECKED : BST_CHECKED, 0);
     update_status(&state);
     require_ui(SendMessageW(state.startup_checkbox, BM_GETCHECK, 0, 0) == expected_startup, "startup preference not synchronized");
+    check_connection_status(state);
     check_pages(state);
     {
       const HWND combo = state.relay_buffer;

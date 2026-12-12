@@ -147,6 +147,19 @@ struct RegistrationStatus {
   std::wstring driver_dll;
 };
 
+struct ConnectionDisplay {
+  UiLanguage language;
+  bool registered;
+  bool active;
+  std::uint32_t sample_rate;
+  std::uint32_t frames_per_block;
+  soundfork::capture::SampleFormat sample_format;
+  DWORD channels;
+  bool operator==(const ConnectionDisplay&) const = default;
+};
+
+constexpr int kConnectionRows = 6;
+
 struct PanelControls {
   HWND channels = nullptr, channel_label = nullptr, custom = nullptr;
   HWND obs_title = nullptr, obs_status = nullptr, obs_install = nullptr, obs_remove = nullptr,
@@ -165,6 +178,7 @@ struct PanelControls {
        project_button = nullptr;
   HFONT heading_font = nullptr;
   soundfork::capture::ChannelPair pair{};
+  std::optional<ConnectionDisplay> connection_display;
   std::array<std::vector<HWND>, kPageCount> pages;
   int page = 0;
   bool ready = false;
@@ -1962,35 +1976,43 @@ void update_panel_status(AppState* state, const RegistrationStatus& registration
     stream_text += ko ? L"\r\n독점 재생 중에는 같은 장치의 다른 소리가 재생되지 않습니다."
                       : L"\r\nExclusive audio blocks other sound on the same device.";
   SetWindowTextW(p.playback_note, stream_text.c_str());
-  SetWindowTextW(p.information_group, ko ? L"연결 정보" : L"Connection information");
-  SendMessageW(p.information, LVM_DELETEALLITEMS, 0, 0);
-  const auto add_property = [&](const wchar_t* label, const std::wstring& value) {
-    LVITEMW item{};
-    item.mask = LVIF_TEXT;
-    item.iItem = static_cast<int>(SendMessageW(p.information, LVM_GETITEMCOUNT, 0, 0));
-    item.pszText = const_cast<wchar_t*>(label);
-    const auto index =
-        SendMessageW(p.information, LVM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&item));
-    item.iItem = static_cast<int>(index);
-    item.iSubItem = 1;
-    item.pszText = const_cast<wchar_t*>(value.c_str());
-    SendMessageW(p.information, LVM_SETITEMTEXTW, static_cast<WPARAM>(index),
-                 reinterpret_cast<LPARAM>(&item));
-  };
-  add_property(ko ? L"드라이버 등록" : L"Driver registration",
-               registration.asio_registered ? (ko ? L"등록됨" : L"Registered")
-                                            : (ko ? L"미등록" : L"Not registered"));
-  add_property(ko ? L"ASIO 연결" : L"ASIO stream",
-               active ? (ko ? L"연결됨" : L"Connected") : (ko ? L"대기 중" : L"Waiting"));
-  add_property(ko ? L"샘플레이트" : L"Sample rate",
-               active ? std::to_wstring(stream.format.sample_rate) + L" Hz" : L"—");
-  add_property(ko ? L"버퍼 크기" : L"Block size",
-               active ? std::to_wstring(stream.format.frames_per_block) + L" frames" : L"—");
+  const ConnectionDisplay displayed{
+      state->language, registration.asio_registered, active,
+      active ? stream.format.sample_rate : 0,
+      active ? stream.format.frames_per_block : 0,
+      active ? stream.format.sample_format : soundfork::capture::SampleFormat::invalid,
+      soundfork::capture::encode_channels(pair)};
+  if (p.connection_display == displayed) return;
+
+  if (!p.connection_display || p.connection_display->language != displayed.language)
+    SetWindowTextW(p.information_group, ko ? L"연결 정보" : L"Connection information");
   std::wostringstream format_name;
   if (active) format_name << soundfork::capture::sample_format_name(stream.format.sample_format);
-  add_property(ko ? L"샘플 형식" : L"Sample format", active ? format_name.str() : L"—");
-  add_property(ko ? L"선택 채널" : L"Selected channels",
-               std::to_wstring(pair.left + 1) + L" / " + std::to_wstring(pair.right + 1));
+  const std::pair<const wchar_t*, std::wstring> rows[kConnectionRows]{
+      {ko ? L"드라이버 등록" : L"Driver registration",
+       registration.asio_registered ? (ko ? L"등록됨" : L"Registered")
+                                    : (ko ? L"미등록" : L"Not registered")},
+      {ko ? L"ASIO 연결" : L"ASIO stream",
+       active ? (ko ? L"연결됨" : L"Connected") : (ko ? L"대기 중" : L"Waiting")},
+      {ko ? L"샘플레이트" : L"Sample rate", active ? std::to_wstring(displayed.sample_rate) + L" Hz" : L"—"},
+      {ko ? L"버퍼 크기" : L"Block size", active ? std::to_wstring(displayed.frames_per_block) + L" frames" : L"—"},
+      {ko ? L"샘플 형식" : L"Sample format", active ? format_name.str() : L"—"},
+      {ko ? L"선택 채널" : L"Selected channels",
+       std::to_wstring(pair.left + 1) + L" / " + std::to_wstring(pair.right + 1)}};
+  for (int index = 0; index < kConnectionRows; ++index) {
+    LVITEMW item{};
+    item.pszText = const_cast<wchar_t*>(rows[index].first);
+    const auto label_updated = SendMessageW(
+        p.information, LVM_SETITEMTEXTW, index, reinterpret_cast<LPARAM>(&item));
+    item.iSubItem = 1;
+    item.pszText = const_cast<wchar_t*>(rows[index].second.c_str());
+    if (!label_updated || !SendMessageW(
+            p.information, LVM_SETITEMTEXTW, index, reinterpret_cast<LPARAM>(&item))) {
+      p.connection_display.reset();
+      return;
+    }
+  }
+  p.connection_display = displayed;
 }
 
 bool create_controls(AppState* state) {
@@ -2074,6 +2096,15 @@ bool create_controls(AppState* state) {
     column.cx = i == 0 ? 150 : 300;
     SendMessageW(p.information, LVM_INSERTCOLUMNW, static_cast<WPARAM>(i),
                  reinterpret_cast<LPARAM>(&column));
+  }
+  for (int i = 0; i < kConnectionRows; ++i) {
+    LVITEMW item{};
+    item.mask = LVIF_TEXT;
+    item.iItem = i;
+    wchar_t empty[] = L"";
+    item.pszText = empty;
+    if (SendMessageW(p.information, LVM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&item)) == -1)
+      return false;
   }
   p.diagnostic_button = panel_widget(state, L"BUTTON", L"", kShowDiagnostics, WS_TABSTOP);
   p.logs_button = panel_widget(state, L"BUTTON", L"", kOpenLogs, WS_TABSTOP);
