@@ -78,6 +78,13 @@ $comPath = "SOFTWARE\Classes\CLSID\$soundForkClsid\InprocServer32"
 $driverDll = [string](Read-RegistryValue64 -Path $comPath -Name '')
 $backendName = if ($backendClsid) { Find-AsioNameByClsid -Clsid $backendClsid } else { $null }
 $windowsOutput = [string](Read-RegistryValue64 -Path 'SOFTWARE\SoundFork\Output' -Name 'WindowsEndpoint')
+$playbackMode = if ($windowsOutput.StartsWith('exclusive:', [StringComparison]::Ordinal)) {
+    'Windows exclusive-mode WASAPI'
+} elseif ($windowsOutput) {
+    'Windows shared-mode WASAPI'
+} else {
+    'Vendor ASIO'
+}
 if ($windowsOutput) { $backendName = 'Windows playback device'; $backendClsid = $windowsOutput }
 
 $asioRegistered = $registeredClsid -and $registeredClsid.Equals(
@@ -134,7 +141,7 @@ try {
 
 [PSCustomObject]@{
     State = $state
-    PlaybackMode = if ($windowsOutput) { 'Windows shared-mode WASAPI' } else { 'Vendor ASIO' }
+    PlaybackMode = $playbackMode
     InstallType = if ($isInstalledCopy) { 'Installed copy' } elseif ($driverExists) { 'Development/build path' } else { 'None' }
     DriverDll = if ($driverDll) { $driverDll } else { '(not registered)' }
     DriverDllExists = [bool]$driverExists

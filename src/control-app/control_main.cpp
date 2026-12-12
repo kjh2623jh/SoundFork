@@ -634,10 +634,20 @@ bool has_broadcast_endpoint() {
       });
 }
 
-std::wstring find_driver_name(
-    const std::vector<AsioDriver>& drivers, std::wstring_view clsid) {
+bool matches_playback_device(std::wstring_view listed, std::wstring_view configured) {
+  constexpr std::wstring_view exclusive = L"wasapi:exclusive:";
+  if (configured.starts_with(exclusive))
+    return listed.starts_with(L"wasapi:") &&
+        equals_ignore_case(listed.substr(7), configured.substr(exclusive.size()));
+  return equals_ignore_case(listed, configured);
+}
+
+std::wstring find_driver_name(const std::vector<AsioDriver>& drivers,
+                              std::wstring_view clsid, UiLanguage language) {
   for (const AsioDriver& driver : drivers) {
-    if (equals_ignore_case(driver.clsid, clsid)) {
+    if (matches_playback_device(driver.clsid, clsid)) {
+      if (clsid.starts_with(L"wasapi:exclusive:"))
+        return driver.name + (language == UiLanguage::korean ? L" (독점 모드)" : L" (Exclusive mode)");
       return driver.name;
     }
   }
@@ -1077,8 +1087,8 @@ void layout_controls(AppState* state, int width);
 void update_exclusive_checkbox(AppState* state, std::wstring_view saved) {
   const auto selected = selected_playback_backend(*state);
   const bool windows_output = selected.starts_with(L"wasapi:");
-  const bool exclusive = windows_output && saved.starts_with(L"wasapi:exclusive:") &&
-      equals_ignore_case(selected.substr(7), saved.substr(7 + soundfork::kWindowsExclusiveEndpointPrefix.size()));
+  const bool exclusive = saved.starts_with(L"wasapi:exclusive:") &&
+      matches_playback_device(selected, saved);
   const bool availability_changed = (IsWindowEnabled(state->exclusive_playback) != FALSE) != windows_output;
   EnableWindow(state->exclusive_playback, windows_output);
   SendMessageW(state->exclusive_playback, BM_SETCHECK, exclusive ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -1098,9 +1108,6 @@ void populate_backend_combo(AppState* state, bool preserve_selection = false) {
   const RegistrationStatus registration = query_registration();
   auto requested = preserve_selection ? playback_request(*state) : std::wstring{};
   if (requested.empty()) requested = registration.backend_clsid;
-  auto selected_clsid = requested;
-  if (selected_clsid.starts_with(L"wasapi:exclusive:"))
-    selected_clsid.erase(7, soundfork::kWindowsExclusiveEndpointPrefix.size());
   state->drivers = enumerate_asio_drivers();
   for(auto& driver : state->drivers) driver.name = L"ASIO — " + driver.name;
   for (const auto& endpoint : enumerate_endpoints()) {
@@ -1114,8 +1121,7 @@ void populate_backend_combo(AppState* state, bool preserve_selection = false) {
         CB_ADDSTRING,
         0,
         reinterpret_cast<LPARAM>(state->drivers[index].name.c_str()));
-    if (equals_ignore_case(
-            state->drivers[index].clsid, selected_clsid)) {
+    if (matches_playback_device(state->drivers[index].clsid, requested)) {
       selected_index = static_cast<int>(index);
     }
   }
@@ -1410,7 +1416,7 @@ void update_status(AppState* state) {
   const UiStrings& strings = ui_strings(state->language);
   const RegistrationStatus registration = query_registration();
   const std::wstring backend =
-      find_driver_name(state->drivers, registration.backend_clsid);
+      find_driver_name(state->drivers, registration.backend_clsid, state->language);
   const bool ready = registration.asio_registered &&
                      registration.com_registered && registration.dll_exists &&
                      !backend.empty();

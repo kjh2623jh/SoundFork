@@ -280,6 +280,11 @@ int wmain(int argc, wchar_t** argv) {
       const HWND combo = state.backend_combo;
       SendMessageW(combo, CB_RESETCONTENT, 0, 0);
       state.drivers = {{L"Vendor ASIO", L"vendor"}, {L"Windows device", L"wasapi:fixture"}};
+      require_ui(find_driver_name(state.drivers, L"wasapi:exclusive:fixture", UiLanguage::english) ==
+          L"Windows device (Exclusive mode)", "exclusive device missing from status");
+      require_ui(find_driver_name(state.drivers, L"wasapi:fixture", UiLanguage::english) == L"Windows device" &&
+          find_driver_name(state.drivers, L"wasapi:exclusive:other", UiLanguage::english).empty(),
+          "Windows status matched wrong playback mode or device");
       for (const auto& driver : state.drivers)
         SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(driver.name.c_str()));
       SendMessageW(combo, CB_SETCURSEL, 1, 0);
