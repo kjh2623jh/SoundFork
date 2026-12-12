@@ -64,7 +64,8 @@ class FakeAsioDriver final : public IASIO {
   ASIOError outputReady() override;
 
   void fire_buffer_switch(long index, ASIOBool direct_process = ASIOTrue) noexcept;
-  ASIOTime* fire_time_info(long index, ASIOTime* time_info) noexcept;
+  ASIOTime* fire_time_info(long index, ASIOTime* time_info,
+                           ASIOBool direct_process = ASIOTrue) noexcept;
   const std::int32_t* output(long channel, long index) const noexcept;
   const void* output_data(long channel, long index) const noexcept;
   std::size_t output_bytes(long channel) const noexcept;

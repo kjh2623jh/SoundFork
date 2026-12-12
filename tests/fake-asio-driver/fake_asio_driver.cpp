@@ -257,12 +257,13 @@ void FakeAsioDriver::fire_buffer_switch(long index, ASIOBool direct_process) noe
   }
 }
 
-ASIOTime* FakeAsioDriver::fire_time_info(long index, ASIOTime* time_info) noexcept {
+ASIOTime* FakeAsioDriver::fire_time_info(long index, ASIOTime* time_info,
+                                        ASIOBool direct_process) noexcept {
   if (callbacks_ == nullptr || callbacks_->bufferSwitchTimeInfo == nullptr) {
     return time_info;
   }
   ASIOTime* result = callbacks_->bufferSwitchTimeInfo(
-      time_info, index, ASIOTrue);
+      time_info, index, direct_process);
   sample_position_ += static_cast<std::uint64_t>(config_.frames_per_block);
   return result;
 }

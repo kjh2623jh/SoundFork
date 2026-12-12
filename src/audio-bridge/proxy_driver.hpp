@@ -84,7 +84,7 @@ class ProxyDriver final : public IASIO {
   void prepare_capture(long buffer_size) noexcept;
   void begin_callback(long buffer_index) noexcept;
   void publish_capture() noexcept;
-  void finish_callback() noexcept;
+  void finish_callback(ASIOBool direct_process) noexcept;
   void release_backend() noexcept;
 
   std::atomic<ULONG> reference_count_{1};
@@ -104,11 +104,11 @@ class ProxyDriver final : public IASIO {
   ASIOSampleRate capture_sample_rate_ = 0;
   long capture_right_index_ = -1;
   long callback_buffer_index_ = 0;
-  bool in_callback_ = false;
   bool capture_published_for_callback_ = false;
   std::array<char, 124> error_message_{};
 
   static std::atomic<ProxyDriver*> active_driver_;
+  static thread_local ProxyDriver* callback_driver_;
   static std::atomic<long> live_instances_;
 };
 

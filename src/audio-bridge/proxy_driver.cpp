@@ -10,6 +10,7 @@
 namespace soundfork {
 
 std::atomic<ProxyDriver*> ProxyDriver::active_driver_{nullptr};
+constinit thread_local ProxyDriver* ProxyDriver::callback_driver_ = nullptr;
 std::atomic<long> ProxyDriver::live_instances_{0};
 
 namespace {
@@ -301,7 +302,9 @@ ASIOError ProxyDriver::outputReady() {
   if (backend_ == nullptr) {
     return ASE_NotPresent;
   }
-  if (in_callback_ && !capture_published_for_callback_) {
+  // outputReady supplies no buffer index. Only associate it with capture
+  // when the host calls it on the thread currently invoking its callback.
+  if (callback_driver_ == this && !capture_published_for_callback_) {
     publish_capture();
   }
   return backend_->outputReady();
@@ -316,7 +319,7 @@ void ProxyDriver::on_buffer_switch(long index, ASIOBool direct_process) noexcept
   if (driver != nullptr && driver->host_callbacks_.bufferSwitch != nullptr) {
     driver->begin_callback(index);
     driver->host_callbacks_.bufferSwitch(index, direct_process);
-    driver->finish_callback();
+    driver->finish_callback(direct_process);
   }
 }
 
@@ -350,13 +353,13 @@ ASIOTime* ProxyDriver::on_buffer_switch_time_info(
     driver->begin_callback(index);
     ASIOTime* result = driver->host_callbacks_.bufferSwitchTimeInfo(
         time_info, index, direct_process);
-    driver->finish_callback();
+    driver->finish_callback(direct_process);
     return result;
   }
   if (driver->host_callbacks_.bufferSwitch != nullptr) {
     driver->begin_callback(index);
     driver->host_callbacks_.bufferSwitch(index, direct_process);
-    driver->finish_callback();
+    driver->finish_callback(direct_process);
   }
   return time_info;
 }
@@ -465,7 +468,7 @@ void ProxyDriver::prepare_capture(long buffer_size) noexcept {
 void ProxyDriver::begin_callback(long buffer_index) noexcept {
   callback_buffer_index_ = buffer_index;
   capture_published_for_callback_ = false;
-  in_callback_ = true;
+  callback_driver_ = this;
 }
 
 void ProxyDriver::publish_capture() noexcept {
@@ -480,11 +483,12 @@ void ProxyDriver::publish_capture() noexcept {
   capture_publisher_.publish_planar(left, right);
 }
 
-void ProxyDriver::finish_callback() noexcept {
-  if (!capture_published_for_callback_) {
+void ProxyDriver::finish_callback(ASIOBool direct_process) noexcept {
+  // The host may fill a deferred buffer after this callback returns.
+  if (direct_process == ASIOTrue && !capture_published_for_callback_) {
     publish_capture();
   }
-  in_callback_ = false;
+  callback_driver_ = nullptr;
 }
 
 void ProxyDriver::release_backend() noexcept {

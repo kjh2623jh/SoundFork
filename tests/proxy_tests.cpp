@@ -10,6 +10,7 @@
 #include <numeric>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "audio-bridge/ids.hpp"
@@ -304,6 +305,7 @@ struct RawCallbackState {
   std::vector<std::byte> left, right;
   std::size_t plane_bytes = 0;
   bool early_ready = false;
+  bool other_thread_ready = false;
   std::uint64_t switches = 0;
 };
 RawCallbackState* raw_state = nullptr;
@@ -315,6 +317,88 @@ void raw_switch(long index, ASIOBool) {
 }
 void raw_rate(ASIOSampleRate) {}
 ASIOTime* raw_time(ASIOTime* time, long index, ASIOBool direct) { raw_switch(index, direct); return time; }
+
+void deferred_switch(long index, ASIOBool direct) {
+  if (raw_state->other_thread_ready) {
+    std::thread signal([] { raw_state->proxy->outputReady(); });
+    signal.join();
+  }
+  if (direct == ASIOTrue || raw_state->early_ready) raw_switch(index, direct);
+}
+
+ASIOTime* deferred_time(ASIOTime* time, long index, ASIOBool direct) {
+  deferred_switch(index, direct);
+  return time;
+}
+
+void test_deferred_capture() {
+  using namespace soundfork::capture;
+  soundfork::test::FakeBackendFactory factory;
+  const auto name = L"Local\\SoundFork.DeferredProxyTest." + std::to_wstring(GetCurrentProcessId());
+  auto* proxy = new soundfork::ProxyDriver(factory, name.c_str());
+  require(proxy->init(nullptr) == ASIOTrue, "deferred init");
+  auto* fake = factory.last_created();
+  ASIOBufferInfo buffers[2]{};
+  buffers[1].channelNum = 1;
+  ASIOCallbacks host{deferred_switch, raw_rate, asio_message, deferred_time};
+  RawCallbackState state;
+  state.buffers = buffers;
+  state.proxy = proxy;
+  state.plane_bytes = 64 * sizeof(std::int32_t);
+  state.left.assign(state.plane_bytes, std::byte{0x12});
+  state.right.assign(state.plane_bytes, std::byte{0x34});
+  raw_state = &state;
+  require(proxy->createBuffers(buffers, 2, 64, &host) == ASE_OK, "deferred create");
+  SharedRingReader reader;
+  require(reader.open(name.c_str()), "deferred reader attach");
+  std::vector<std::byte> captured(state.plane_bytes * 2);
+  std::uint32_t frames = 0;
+  for (const bool time_info : {false, true}) {
+    const auto fire = [&](ASIOBool direct) {
+      ASIOTime time{};
+      if (time_info) require(fake->fire_time_info(0, &time, direct) == &time, "deferred time callback");
+      else fake->fire_buffer_switch(0, direct);
+    };
+    state.early_ready = false;
+    fire(ASIOFalse);
+    require(!reader.read_planar(captured.data(), captured.size(), &frames),
+            "unfinished deferred block was published");
+    const auto ready_calls = fake->output_ready_calls();
+    std::thread late_writer([&] {
+      raw_switch(0, ASIOFalse);
+      proxy->outputReady();
+    });
+    late_writer.join();
+    require(fake->output_ready_calls() == ready_calls + 1 &&
+            std::memcmp(fake->output(0, 0), state.left.data(), state.plane_bytes) == 0,
+            "late host output did not reach backend");
+    require(!reader.read_planar(captured.data(), captured.size(), &frames),
+            "late outputReady was attributed to a callback");
+
+    state.other_thread_ready = true;
+    fire(ASIOFalse);
+    state.other_thread_ready = false;
+    require(fake->output_ready_calls() == ready_calls + 2 &&
+        !reader.read_planar(captured.data(), captured.size(), &frames),
+        "other thread's outputReady was attributed to the active callback");
+
+    state.early_ready = true;
+    fire(ASIOFalse);
+    state.early_ready = false;
+    fire(ASIOTrue);
+    for (int block = 0; block < 2; ++block) {
+      require(reader.read_planar(captured.data(), captured.size(), &frames) && frames == 64 &&
+          std::memcmp(captured.data(), state.left.data(), state.plane_bytes) == 0 &&
+          std::memcmp(captured.data() + state.plane_bytes, state.right.data(), state.plane_bytes) == 0,
+          "ready block did not preserve PCM");
+    }
+    require(!reader.read_planar(captured.data(), captured.size(), &frames),
+            "ready block was published twice");
+  }
+  require(proxy->disposeBuffers() == ASE_OK, "deferred dispose");
+  proxy->Release();
+  raw_state = nullptr;
+}
 
 void test_raw_formats() {
   using namespace soundfork::capture;
@@ -510,6 +594,7 @@ int main() {
   try {
     test_query_interface();
     test_zero_copy_and_callbacks();
+    test_deferred_capture();
     test_raw_formats();
     test_channel_mapping();
     test_single_active_stream_guard();

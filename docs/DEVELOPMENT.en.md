@@ -623,7 +623,10 @@ Unsupported/mismatched formats disable capture, not playback, with a diagnostic
 reason. This is not a guarantee of compatibility with every ASIO driver.
 
 Validate format and cache lengths during `createBuffers`. Preserve backend buffer
-pointers, callback/`outputReady` ordering and publication points. The ASIO callback
+pointers and forward the host's `outputReady` calls. A callback allowing immediate
+processing can publish on return. For deferred processing, only an `outputReady`
+call inline on the callback thread identifies the completed buffer. Otherwise
+SoundFork skips the broadcast copy for that block. The ASIO callback
 performs one `memcpy` per channel, without conversion, resampling, a new waiting
 queue or logging. A rate notification differing from the current stream or reset request disables capture
 atomically; only safe buffer recreation reopens it. Silent driver format changes
