@@ -15,7 +15,7 @@
 저장소 루트의 PowerShell에서 실행한다. 빌드 스크립트는 Visual Studio에 포함된
 CMake도 찾으며, 구성·빌드 후 기본적으로 CTest까지 실행한다. `-SkipTests`는 컴파일은 유지하고
 CTest 실행만 생략하는 CodeQL용 옵션이며 일반 CI·릴리스에서는 사용하지 않는다.
-기본 빌드는 `1.3.2`이다. 릴리스 버전은 `-Version`으로 명시할 수 있다.
+기본 빌드는 `1.4.0`이다. 릴리스 버전은 `-Version`으로 명시할 수 있다.
 
 Zed 등 clangd 기반 에디터는 저장소 루트에서 `windows-clangd` 프리셋을 구성한다.
 Visual Studio의 x64 개발자 터미널에서 CMake와 Ninja를 사용할 수 있으면
@@ -651,15 +651,15 @@ Inno Setup 6이 있으면 Setup.exe와 ZIP, `SHA256SUMS.txt`를 `artifacts`에 �
 아래 버전은 로컬 패키징 예시이며 이미 존재하는 태그를 재생성하라는 뜻이 아니다.
 
 ```powershell
-.\scripts\Build-ReleasePackage.ps1 -Version 1.3.2
-.\scripts\Build-ReleasePackage.ps1 -Version 1.3.2 -SkipInstaller
+.\scripts\Build-ReleasePackage.ps1 -Version 1.4.0
+.\scripts\Build-ReleasePackage.ps1 -Version 1.4.0 -SkipInstaller
 ```
 
 인증서가 있으면 모든 배포 EXE·DLL과 Setup을 SHA-256 / RFC 3161로 서명·검증한다.
 인증서 비밀키·비밀번호는 저장소에 넣지 않는다.
 
 ```powershell
-.\scripts\Build-ReleasePackage.ps1 -Version 1.3.2 `
+.\scripts\Build-ReleasePackage.ps1 -Version 1.4.0 `
   -CertificateThumbprint '<SHA1 thumbprint>' `
   -TimestampUrl 'https://timestamp-provider.example'
 ```
