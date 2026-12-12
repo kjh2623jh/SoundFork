@@ -13,10 +13,10 @@ SoundFork는 게임이나 DAW의 ASIO 오디오를 기존 DAC로 저지연 재�
 
 ## 다운로드
 
-[**Windows x64 설치 파일 다운로드**](../../releases/download/v1.3.2/SoundFork-Setup-v1.3.2.exe) ·
+[**Windows x64 설치 파일 다운로드**](../../releases/download/v1.4.0/SoundFork-Setup-v1.4.0.exe) ·
 [모든 릴리스 보기](../../releases)
 
-버전은 `v1.3.2`입니다. 설치 파일 하나에 64비트·32비트 ASIO 구성 요소가 함께 포함됩니다.
+버전은 `v1.4.0`입니다. 설치 파일 하나에 64비트·32비트 ASIO 구성 요소가 함께 포함됩니다.
 실행 파일은 코드 서명되지 않았으므로 Windows SmartScreen 경고가 표시될 수 있습니다.
 
 ## 설치 및 재생
@@ -27,11 +27,14 @@ SoundFork는 게임이나 DAW의 ASIO 오디오를 기존 DAC로 저지연 재�
 제어판은 시작 메뉴의 **SoundFork Control**에서 엽니다. 게임 오디오 재생만 사용할 때는
 제어판이나 오디오 전달 프로그램을 실행해 둘 필요가 없습니다.
 
+Windows 재생 장치를 선택하면 **독점 모드 (실험)**를 켤 수 있습니다. **적용** 후 게임이나 DAW를
+다시 실행합니다. 독점 재생 중에는 같은 장치에서 다른 앱의 소리를 들을 수 없습니다.
+
 ## Discord 공유
 
-**Windows 출력 모드**는 Discord에서 게임 창의 소리를 직접 공유할 수 있습니다.
+**Windows 공유 출력**은 Discord에서 게임 창의 소리를 직접 공유할 수 있습니다.
 
-**제조사 ASIO 출력**은 방송용 오디오 전달과 별도의 가상 오디오 장치가 필요합니다.
+**제조사 ASIO 출력과 Windows 독점 출력**은 방송용 오디오 전달과 별도의 가상 오디오 장치가 필요합니다.
 [VB-CABLE](https://vb-audio.com/Cable/)을 권장합니다. VB-CABLE 기준 설정은 다음과 같습니다.
 
 1. 제어판의 **전달 장치**에서 `CABLE Input`을 선택합니다.
@@ -53,6 +56,7 @@ SoundFork는 게임이나 DAW의 ASIO 오디오를 기존 DAC로 저지연 재�
 ### 전용 플러그인 사용
 
 OBS Studio **32.2.2 이상 x64**가 필요합니다.
+이전 버전에서 업데이트할 때는 SoundFork와 OBS 플러그인을 함께 업데이트합니다.
 
 1. OBS를 종료하고 SoundFork 설치 시 **OBS 오디오 소스 플러그인 설치**를 선택합니다.
    이미 SoundFork를 설치했다면 제어판의 **OBS → 설치**를 사용합니다.

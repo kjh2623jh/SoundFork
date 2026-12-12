@@ -101,8 +101,8 @@ are stored per user in `HKCU\Software\SoundFork\Language`.
 
 ### Windows playback backend
 
-`windows_audio_driver.*` implements IASIO; `windows_render_device.cpp` provides 48 kHz
-stereo Float32 shared-mode WASAPI. Both architectures read the exact device ID from the
+`windows_audio_driver.*` exposes 48 kHz stereo Float32 ASIO, and
+`windows_render_device.cpp` handles WASAPI playback. Both architectures read the selected device from the
 64-bit view of `HKLM\SOFTWARE\SoundFork\Output\WindowsEndpoint`. No value selects vendor ASIO.
 Setup's `windows` choice snapshots the current default's ID, or saves `unconfigured` when
 there is no device. It does not change the default or follow later changes. Select an actual
@@ -117,12 +117,13 @@ block does not imply a 64-frame Windows engine period. Recoverable device failur
 the same selected endpoint; other render failures request an ASIO reset and stop rendering.
 There is no automatic switch to another/default endpoint or gap-free reconnection guarantee.
 
-Windows output now queries `IAudioClient3::GetSharedModeEnginePeriod` and requests the
+Shared Windows output queries `IAudioClient3::GetSharedModeEnginePeriod` and requests the
 smallest valid period through `InitializeSharedAudioStream` (EVENTCALLBACK only).
 This requires support for the selected stream format (native mix when supported). Unsupported
 interfaces/formats, invalid period metadata or initialization failures activate a fresh
-audio client and fall back to ordinary shared initialization. No exclusive
-mode or kernel streaming is used. Vendor ASIO callbacks remain unchanged.
+audio client and fall back to ordinary shared initialization. Optional exclusive output opens
+the selected device at 48 kHz stereo PCM32 and requests its minimum device period. Initialization
+fails if the device cannot accept that format or allow exclusive access. This setting applies only to Windows output.
 On this path the queue target is two engine periods, capped at endpoint capacity,
 retaining a scheduling margin instead of filling the entire buffer. Legacy fallback
 retains full-capacity filling. The test host prints period, capacity, queue target and

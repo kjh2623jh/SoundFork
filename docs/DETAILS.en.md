@@ -38,7 +38,7 @@ The installer includes x86 ASIO proxy and internal-relay components; Control, th
 external relay and OBS plugin remain x64. Vendor selection uses the x64 registration
 and finds the matching x86 driver. Without a vendor's x86 driver, that output works only in x64 hosts.
 Windows output needs no vendor ASIO driver and works with x86 and x64 hosts on 64-bit Windows.
-It exposes 48 kHz stereo Float32 ASIO to the game/DAW and plays through WASAPI shared mode.
+It exposes 48 kHz stereo Float32 ASIO to the game/DAW and defaults to shared WASAPI playback.
 **Set the game/DAW to 48 kHz.** The Windows device may stay at 96, 192 kHz or another
 supported mix rate; SoundFork converts to the device format. There is no need to change Windows' sample rate.
 Choose the vendor ASIO or Windows speakers/headphones under **Playback → Playback output**,
@@ -62,9 +62,10 @@ This diagram describes vendor ASIO mode. The game writes directly into the selec
 no playback queue, playback worker or one-buffer-period wait. Broadcast data is
 copied separately; a slow consumer loses capture blocks rather than delaying DAC output.
 
-Windows output uses `Game / DAW → SoundFork virtual ASIO → WASAPI shared mode → selected playback device`.
+Windows output uses `Game / DAW → SoundFork virtual ASIO → WASAPI → selected playback device`.
 It has a WASAPI playback worker and buffers, so its latency structure differs from ASIO forwarding.
-Discord can capture the game process's Windows audio directly, without loading an internal relay.
+Shared output can be captured directly by Discord. Exclusive output uses 48 kHz stereo PCM32
+and uses a relay with a separate virtual device for Discord sharing.
 The dedicated OBS plugin can receive the copied audio with forwarding disabled.
 
 - `soundfork_driver.dll`: ASIO proxy loaded inside the game process, not a separate EXE.
@@ -177,7 +178,8 @@ appear in ordinary WASAPI loopback. The external stream belongs to
 | --- | --- | --- |
 | Vendor ASIO + internal relay | Application window or entire screen | Required |
 | Vendor ASIO + external relay | Entire screen | Required |
-| Windows output | Direct capture of the game process's Windows audio | Not required |
+| Shared Windows output | Direct capture of the game process's Windows audio | Not required |
+| Exclusive Windows output | Internal relay for window sharing or external relay for entire-screen sharing | Required |
 
 The external relay belongs to another process, so sharing the game's window does not
 automatically include it. Previous tests using the public Windows 11 stream/window

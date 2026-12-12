@@ -14,10 +14,10 @@ recordings** on Windows.
 
 ## Download
 
-[**Download Windows x64 Setup**](../../releases/download/v1.3.2/SoundFork-Setup-v1.3.2.exe) ·
+[**Download Windows x64 Setup**](../../releases/download/v1.4.0/SoundFork-Setup-v1.4.0.exe) ·
 [View all releases](../../releases)
 
-Version: `v1.3.2`. One installer includes both 64-bit and 32-bit ASIO components.
+Version: `v1.4.0`. One installer includes both 64-bit and 32-bit ASIO components.
 Executables are not code-signed, so Windows SmartScreen may show a warning.
 
 ## Installation and playback
@@ -28,11 +28,15 @@ Executables are not code-signed, so Windows SmartScreen may show a warning.
 Open the control panel from **SoundFork Control** in the Start menu. For game
 playback alone, neither the control panel nor audio forwarding needs to stay open.
 
+For Windows playback devices, you can enable **Exclusive mode (experimental)**.
+Press **Apply** and restart the game or DAW. Other apps cannot play sound through
+the same device while exclusive playback is active.
+
 ## Discord sharing
 
-With **Windows output mode**, Discord can capture the game's audio directly when sharing its window.
+With **shared Windows output**, Discord can capture the game's audio directly when sharing its window.
 
-**Vendor ASIO output** needs audio forwarding and a separately installed virtual audio device.
+**Vendor ASIO and exclusive Windows output** need audio forwarding and a separately installed virtual audio device.
 [VB-CABLE](https://vb-audio.com/Cable/) is recommended. With VB-CABLE:
 
 1. Select `CABLE Input` as the **Forwarding device** in the control panel.
@@ -54,6 +58,7 @@ exit** from the tray menu.
 ### Dedicated plugin
 
 Requires OBS Studio **32.2.2 or later, x64**.
+When upgrading from a previous version, update SoundFork and its OBS plugin together.
 
 1. Close OBS and select **Install the OBS audio source plugin** during SoundFork Setup.
    If SoundFork is already installed, use **OBS → Install** in the control panel.

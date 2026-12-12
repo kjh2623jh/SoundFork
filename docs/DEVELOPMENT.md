@@ -123,11 +123,12 @@ Windows 백엔드는 자체 WASAPI 세션을 만들므로 중복 방송을 막�
 API 근거: [IAudioClient::Initialize](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-initialize),
 [IAudioClock::GetPosition](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclock-getposition).
 
-Windows 출력은 `IAudioClient3::GetSharedModeEnginePeriod`로 지원 주기를 확인하고
+Windows 공유 출력은 `IAudioClient3::GetSharedModeEnginePeriod`로 지원 주기를 확인하고
 `InitializeSharedAudioStream`으로 최소 유효 주기를 요청한다(EVENTCALLBACK만 사용).
 선택한 스트림 형식·인터페이스를 지원하지 않거나 주기 값이 잘못됐거나 초기화에
 실패하면 새 오디오 클라이언트를 열어 일반 공유 모드로 돌아간다.
-독점 모드·KS는 사용하지 않으며 제조사 ASIO 경로는 변경하지 않는다.
+선택적 Windows 독점 출력은 48kHz 스테레오 PCM32로 장치를 열고 최소 장치 주기를 요청한다.
+이 형식이나 독점 접근을 사용할 수 없으면 초기화 오류를 반환한다. 제조사 ASIO에는 이 설정을 적용하지 않는다.
 저지연 경로의 큐 목표는 엔드포인트 용량 이내의 엔진 두 주기다. 버퍼 전체를 채우는 대신
 스케줄링 여유를 두고 대기량을 제한하며, 기존 모드로 돌아가면 전체 용량 채우기를 유지한다.
 테스트 호스트는 주기·용량·큐 목표·저지연 초기화 HRESULT를 출력한다. 물리 지연 측정값은 아니다.
