@@ -138,6 +138,7 @@ class WasapiDevice final : public IWindowsRenderDevice {
     return result;
   }
   void close() noexcept override {
+    exclusive_buffer_ = nullptr;
     if(session_ && notifications_) (void)session_->UnregisterAudioSessionNotification(notifications_.Get());
     notifications_.Reset(); session_.Reset(); clock_.Reset(); render_.Reset(); client_.Reset();
   }
@@ -152,6 +153,10 @@ class WasapiDevice final : public IWindowsRenderDevice {
   HRESULT acquire(UINT32* frames, float** data) noexcept override {
     if(notifications_ && FAILED(notifications_->fault.load())) return notifications_->fault.load();
     if (exclusive_) {
+      // Acquire before requesting host samples so a missed device period
+      // does not consume a block from the host or publish it to capture.
+      const auto result = render_->GetBuffer(frames_, &exclusive_buffer_);
+      if (FAILED(result)) return result;
       *frames = frames_;
       *data = staging_.data();
       return S_OK;
@@ -172,13 +177,11 @@ class WasapiDevice final : public IWindowsRenderDevice {
   }
   HRESULT release(UINT32 frames) noexcept override {
     if (exclusive_) {
-      if (frames != frames_) return E_INVALIDARG;
-      BYTE* buffer = nullptr;
-      const auto result = render_->GetBuffer(frames, &buffer);
-      if (FAILED(result)) return result;
-      auto* pcm = reinterpret_cast<std::int32_t*>(buffer);
+      if (frames != frames_ || !exclusive_buffer_) return E_INVALIDARG;
+      auto* pcm = reinterpret_cast<std::int32_t*>(exclusive_buffer_);
       for (std::size_t sample = 0; sample < static_cast<std::size_t>(frames) * 2; ++sample)
         pcm[sample] = static_cast<std::int32_t>(static_cast<double>(staging_[sample]) * 2147483647.0);
+      exclusive_buffer_ = nullptr;
       return render_->ReleaseBuffer(frames, 0);
     }
     if(converting_) {
@@ -240,6 +243,7 @@ class WasapiDevice final : public IWindowsRenderDevice {
   HRESULT low_latency_result_ = S_FALSE;
   UINT64 frequency_ = 0;
   UINT32 native_rate_ = 48000, source_capacity_ = 0, pending_output_ = 0;
+  BYTE* exclusive_buffer_ = nullptr;
   const bool exclusive_;
   bool converting_ = false;
   WindowsResampler resampler_;

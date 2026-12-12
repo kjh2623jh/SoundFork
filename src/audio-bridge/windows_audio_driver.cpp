@@ -9,6 +9,8 @@
 
 namespace soundfork {
 namespace {
+constexpr unsigned kConsecutiveBufferErrorsBeforeReopen = 3;
+
 bool recoverable(HRESULT error) noexcept {
   return error == AUDCLNT_E_DEVICE_INVALIDATED || error == AUDCLNT_E_RESOURCES_INVALIDATED ||
       error == AUDCLNT_E_SERVICE_NOT_RUNNING || error == HRESULT_FROM_WIN32(ERROR_NOT_FOUND) ||
@@ -190,11 +192,13 @@ void WindowsAudioDriver::worker() noexcept {
     const HANDLE handles[] = {shutdown_, control_, audio_};
     bool opened = true;
     UINT64 retry_at = 0, callback_at = 0;
+    unsigned consecutive_buffer_errors = 0;
     const UINT64 block_ns = static_cast<UINT64>(frames_) * 1000000000ULL / 48000;
-    auto lost = [&](HRESULT error) {
+    auto lost = [&](HRESULT error, bool reopen = false) {
       result_ = error;
       if(opened) (void)device_->stop(); device_->close(); opened = false;
-      if(recoverable(error)) {
+      consecutive_buffer_errors = 0;
+      if(reopen || recoverable(error)) {
         recovering_ = true; retry_at = clock_ns() + 500000000ULL; callback_at = clock_ns();
       } else {
         recovering_ = false; running_ = false;
@@ -205,6 +209,7 @@ void WindowsAudioDriver::worker() noexcept {
       const auto wake = WaitForMultipleObjects(3, handles, FALSE, recovering_ && running_ ? 1 : 1000);
       if(wake == WAIT_OBJECT_0 || wake == WAIT_FAILED) break;
       if(wake == WAIT_OBJECT_0 + 1) {
+        consecutive_buffer_errors = 0;
         if(requested_running_) {
           index_ = 0; offset_ = 0; generated_ = 0; clock_origin_ = 0; position_ = 0; timestamp_ = 0;
           result = opened ? device_->reset() : AUDCLNT_E_DEVICE_INVALIDATED;
@@ -219,7 +224,14 @@ void WindowsAudioDriver::worker() noexcept {
         result_ = result; SetEvent(ready_);
       } else if(wake == WAIT_OBJECT_0 + 2 && running_ && !recovering_ && opened) {
         result = render();
-        if(FAILED(result)) lost(result);
+        if (result == AUDCLNT_E_BUFFER_ERROR) {
+          // Wait for the next audio event. Reopen only after repeated misses.
+          if (++consecutive_buffer_errors >= kConsecutiveBufferErrorsBeforeReopen)
+            lost(result, true);
+        } else {
+          consecutive_buffer_errors = 0;
+          if (FAILED(result)) lost(result);
+        }
       } else if(wake == WAIT_TIMEOUT && running_ && !recovering_ && opened) {
         UINT64 played = 0, stamp = 0;
         result = device_->position(&played, &stamp);

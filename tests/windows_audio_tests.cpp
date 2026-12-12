@@ -54,6 +54,7 @@ struct RecoveryDevice final : soundfork::IWindowsRenderDevice {
   std::array<float, 1024> output{};
   std::atomic<bool> missing{false}, invalidate{false};
   std::atomic<bool> stop_invalid{false};
+  std::atomic<unsigned> buffer_errors{0}, observed_buffer_errors{0};
   std::atomic<UINT32> rate{96000};
   UINT64 played = 0;
   HRESULT open(const std::wstring& id, HANDLE signal) override {
@@ -69,6 +70,12 @@ struct RecoveryDevice final : soundfork::IWindowsRenderDevice {
   HRESULT reset() noexcept override { played = 0; return S_OK; }
   HRESULT acquire(UINT32* frames, float** data) noexcept override {
     if(invalidate.exchange(false)) return AUDCLNT_E_DEVICE_INVALIDATED;
+    if (buffer_errors.load() != 0) {
+      --buffer_errors;
+      ++observed_buffer_errors;
+      SetEvent(event);
+      return AUDCLNT_E_BUFFER_ERROR;
+    }
     *frames = 512; *data = output.data(); return S_OK;
   }
   HRESULT release(UINT32 frames) noexcept override { played += frames; SetEvent(event); return S_OK; }
@@ -277,6 +284,30 @@ void test_recovery() {
   await([&] { return driver.recovery_info().recovering && calls > stopped_calls; });
   require(driver.disposeBuffers() == ASE_OK, "dispose during unplug");
 }
+void test_buffer_errors() {
+  auto device = std::make_unique<RecoveryDevice>();
+  auto* mock = device.get();
+  soundfork::WindowsAudioDriver driver(L"test-device", std::move(device));
+  require(driver.init(nullptr) == ASIOTrue, "buffer error init");
+  ASIOBufferInfo buffers[2]{};
+  buffers[1].channelNum = 1;
+  output = buffers; block_size = 64; generated = 0; calls = 0; resets = 0;
+  ASIOCallbacks callbacks{fill, rate, message, timed};
+  require(driver.createBuffers(buffers, 2, 64, &callbacks) == ASE_OK &&
+      driver.start() == ASE_OK, "buffer error start");
+  mock->buffer_errors = 1;
+  await([&] { return mock->observed_buffer_errors == 1; });
+  const auto after_error = calls.load();
+  await([&] { return calls > after_error + 8; });
+  require(driver.recovery_info().attempts == 0 && resets == 0,
+      "one buffer error reopened the device or reset the host");
+  mock->buffer_errors = 3;
+  await([&] { return driver.recovery_info().recoveries == 1; });
+  require(mock->observed_buffer_errors == 4 && resets == 0,
+      "repeated buffer errors did not recover without host reset");
+  require(driver.stop() == ASE_OK && driver.disposeBuffers() == ASE_OK, "buffer error stop");
+}
+
 struct ReopenRealDevice final : soundfork::IWindowsRenderDevice {
   std::unique_ptr<soundfork::IWindowsRenderDevice> inner = soundfork::make_windows_render_device();
   bool injected = false;
@@ -325,6 +356,7 @@ int wmain(int argc,wchar_t** argv) {
     test_render_policy();
     test_resampler();
     test_recovery();
+    test_buffer_errors();
     test_settings();
     for(long frames : {64L, 256L, 2048L}) { test(frames,false); test(frames,true); }
     auto mock = std::make_unique<MockDevice>(); mock->open_fail = true;
