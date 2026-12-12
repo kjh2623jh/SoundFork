@@ -281,7 +281,18 @@ void test_single_active_stream_guard() {
           ASE_InvalidMode,
       "second active stream was not rejected");
 
-  require(first->disposeBuffers() == ASE_OK, "first dispose failed");
+  auto* backend = first_factory.last_created();
+  backend->fail_next_dispose();
+  require(first->disposeBuffers() == ASE_HWMalfunction, "backend dispose failure was hidden");
+  backend->fire_buffer_switch(0);
+  require(callback_state.switches == 1, "failed dispose disconnected the live backend callback");
+  require(second->createBuffers(second_buffers, 2, 64, &host_callbacks) == ASE_InvalidMode,
+          "failed dispose released the active stream slot");
+
+  require(first->disposeBuffers() == ASE_OK, "first dispose could not be retried");
+  require(second->createBuffers(second_buffers, 2, 64, &host_callbacks) == ASE_OK,
+          "successful dispose did not release the active stream slot");
+  require(second->disposeBuffers() == ASE_OK, "second dispose failed");
   first->Release();
   second->Release();
   g_callback_state = nullptr;

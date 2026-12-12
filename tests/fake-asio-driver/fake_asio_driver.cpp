@@ -230,6 +230,10 @@ ASIOError FakeAsioDriver::disposeBuffers() {
   if (!prepared_ || running_) {
     return ASE_InvalidMode;
   }
+  if (fail_dispose_) {
+    fail_dispose_ = false;
+    return ASE_HWMalfunction;
+  }
   callbacks_ = nullptr;
   prepared_ = false;
   for (auto& channel : outputs_) for (auto& buffer : channel) buffer.reset();

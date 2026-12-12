@@ -275,11 +275,17 @@ ASIOError ProxyDriver::disposeBuffers() {
     return ASE_InvalidMode;
   }
 
+  const ASIOError result = backend_->disposeBuffers();
+  if (result != ASE_OK && result != ASE_SUCCESS) {
+    // The backend may still hold the buffers and callback table. Keep the
+    // prepared stream intact so the host can retry disposal.
+    return result;
+  }
+
   capture_publisher_.close();
   application_relay_.stop();
   capture_left_index_ = -1;
   capture_right_index_ = -1;
-  const ASIOError result = backend_->disposeBuffers();
   ProxyDriver* expected = this;
   active_driver_.compare_exchange_strong(
       expected, nullptr, std::memory_order_acq_rel);

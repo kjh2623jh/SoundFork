@@ -70,6 +70,7 @@ class FakeAsioDriver final : public IASIO {
   const void* output_data(long channel, long index) const noexcept;
   std::size_t output_bytes(long channel) const noexcept;
   long output_ready_calls() const noexcept;
+  void fail_next_dispose() noexcept { fail_dispose_ = true; }
   void set_channel_type(long channel, ASIOSampleType type) noexcept { if (channel >= 0 && channel < config_.output_channels && channel < 64) types_[channel] = type; }
   void notify_sample_rate(ASIOSampleRate rate) noexcept {
     sample_rate_ = rate;
@@ -91,6 +92,7 @@ class FakeAsioDriver final : public IASIO {
   bool initialized_ = false;
   bool prepared_ = false;
   bool running_ = false;
+  bool fail_dispose_ = false;
   std::atomic<long> output_ready_calls_{0};
 };
 
